@@ -3,11 +3,11 @@
   "apiKey": "digitech-essl-secret-key-2026",
   "syncIntervalSeconds": 60,
   "database": {
-    "type": "mssql",
+    "type": "access",
     "server": ".\\SQLEXPRESS",
     "databaseName": "etimetracklite1",
     "user": "",
     "password": "",
-    "accessMdbPath": "C:\\Program Files (x86)\\eTimeTrackLite\\eTimeTrackLite.mdb"
+    "accessMdbPath": "C:\\Program Files (x86)\\essl\\eTimeTrackLite\\eTimeTrackLite1.mdb"
   }
 }

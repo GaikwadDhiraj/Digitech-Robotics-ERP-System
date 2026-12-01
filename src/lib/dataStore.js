@@ -344,6 +344,7 @@ export const dataStore = {
       emergencyContact: data.emergencyContact || "",
       avatarUrl: data.avatarUrl || null,
       bio: data.bio || "",
+      biometricId: data.biometricId ? String(data.biometricId).trim() : null,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -394,6 +395,8 @@ export const dataStore = {
       delete updatePayload.role;
       delete updatePayload.department;
       delete updatePayload.designation;
+      delete updatePayload.employeeId;
+      delete updatePayload.biometricId;
 
       const existing = await this.getEmployeeById(id);
       if (existing?.bankDetailsLocked) {
@@ -407,6 +410,10 @@ export const dataStore = {
         // First-time submission of bank details locks it automatically
         updatePayload.bankDetailsLocked = true;
       }
+    } else if (updatePayload.biometricId !== undefined) {
+      updatePayload.biometricId = updatePayload.biometricId
+        ? String(updatePayload.biometricId).trim()
+        : null;
     }
 
     if (await isPrismaAvailable()) {
@@ -1765,6 +1772,47 @@ export const dataStore = {
   },
 
   // BIOMETRIC PUNCH PROCESSING (eSSL / eTimeTrackLite)
+  async getAttendanceRecords({ userId = null, year = null, month = null } = {}) {
+    if (await isPrismaAvailable()) {
+      try {
+        const where = {};
+        if (userId) where.userId = userId;
+        if (year && month) {
+          const y = parseInt(year, 10);
+          const m = parseInt(month, 10); // 1-12
+          const start = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0));
+          const end = new Date(Date.UTC(y, m, 0, 23, 59, 59));
+          where.date = { gte: start, lte: end };
+        }
+        const rows = await prisma.attendanceRecord.findMany({
+          where,
+          orderBy: { date: "asc" },
+        });
+        return rows.map((r) => ({
+          ...r,
+          date: r.date.toISOString(),
+          firstPunchAt: r.firstPunchAt ? r.firstPunchAt.toISOString() : null,
+          lastPunchAt: r.lastPunchAt ? r.lastPunchAt.toISOString() : null,
+          createdAt: r.createdAt.toISOString(),
+          updatedAt: r.updatedAt.toISOString(),
+        }));
+      } catch (err) {
+        console.warn("Prisma getAttendanceRecords fallback:", err.message);
+      }
+    }
+
+    const items = globalMemory.__ERP_ATTENDANCE__ || [];
+    return items.filter((r) => {
+      if (userId && r.userId !== userId) return false;
+      if (year && month) {
+        const d = (r.date || "").slice(0, 7);
+        const target = `${year}-${String(month).padStart(2, "0")}`;
+        if (d !== target) return false;
+      }
+      return true;
+    });
+  },
+
   async processBiometricPunches(punches = []) {
     let processedCount = 0;
     let skippedCount = 0;
@@ -1778,20 +1826,41 @@ export const dataStore = {
       employees = globalMemory.__ERP_EMPLOYEES__ || [];
     }
 
-    // Helper to find employee by various formats (e.g., "1", "001", "EMP-001")
+    // Helper to find employee:
+    // Priority 1: Admin-mapped eTimeTrack/Biometric ID (exact, then numeric)
+    // Priority 2: ERP employeeId / internal id / email (exact, then numeric)
     const findEmployee = (rawId) => {
-      if (!rawId) return null;
-      const strId = String(rawId).trim().toUpperCase();
-      // Exact match
+      if (rawId === undefined || rawId === null) return null;
+      const rawTrimmed = String(rawId).trim();
+      if (!rawTrimmed) return null;
+      const strId = rawTrimmed.toUpperCase();
+
+      // 1a. Exact match on Admin-configured biometricId
       let emp = employees.find(
+        (e) => e.biometricId && String(e.biometricId).trim().toUpperCase() === strId
+      );
+      if (emp) return emp;
+
+      // 1b. Numeric equivalence match on biometricId (e.g. "005" === "5")
+      if (/^\d+$/.test(rawTrimmed)) {
+        const rawNum = parseInt(rawTrimmed, 10);
+        emp = employees.find((e) => {
+          const bio = e.biometricId ? String(e.biometricId).trim() : "";
+          return /^\d+$/.test(bio) && parseInt(bio, 10) === rawNum;
+        });
+        if (emp) return emp;
+      }
+
+      // 2a. Exact match on ERP employeeId, id, or email
+      emp = employees.find(
         (e) =>
           e.employeeId?.toUpperCase() === strId ||
-          e.id === strId ||
+          e.id === rawTrimmed ||
           e.email?.toUpperCase() === strId
       );
       if (emp) return emp;
 
-      // Extract numeric part (e.g. "EMP-001" -> 1, or "1" -> 1)
+      // 2b. Numeric fallback against ERP employeeId (e.g. "1" -> "DG-26-0001")
       const numMatch = strId.match(/\d+/);
       if (numMatch) {
         const num = parseInt(numMatch[0], 10);
@@ -1803,7 +1872,33 @@ export const dataStore = {
       return emp;
     };
 
-    // Group punches by employee + date
+    // Parse timestamp as IST (Asia/Kolkata) if no timezone offset is included
+    const parseOfficeTimestamp = (raw) => {
+      if (!raw) return null;
+      const s = String(raw).trim();
+      if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$/.test(s)) {
+        return new Date(s.replace(" ", "T") + "+05:30");
+      }
+      return new Date(s);
+    };
+
+    const getIstDateStr = (d) =>
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(d);
+
+    const formatIstTime = (d) =>
+      d.toLocaleTimeString("en-US", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+      });
+
+    // Group punches by employee + IST date
     const grouped = {};
     for (const p of punches) {
       const emp = findEmployee(p.employeeId || p.userId || p.enrollNo);
@@ -1812,80 +1907,165 @@ export const dataStore = {
         continue;
       }
 
-      const punchDate = new Date(p.punchTime || p.logDate || p.timestamp);
-      if (isNaN(punchDate.getTime())) {
+      const punchDate = parseOfficeTimestamp(p.punchTime || p.logDate || p.timestamp);
+      if (!punchDate || isNaN(punchDate.getTime())) {
         skippedCount++;
         continue;
       }
 
-      const dateKey = `${emp.id}_${punchDate.toISOString().slice(0, 10)}`;
+      const istDateStr = getIstDateStr(punchDate);
+      const dateKey = `${emp.id}_${istDateStr}`;
       if (!grouped[dateKey]) {
         grouped[dateKey] = {
           user: emp,
-          date: new Date(punchDate.toISOString().slice(0, 10) + "T00:00:00Z"),
+          dateStr: istDateStr,
+          date: new Date(istDateStr + "T00:00:00.000Z"),
           punches: [],
         };
       }
       grouped[dateKey].punches.push(punchDate);
     }
 
+    const dbAvailable = await isPrismaAvailable();
+
     // Process each employee-day
     for (const key of Object.values(grouped)) {
       key.punches.sort((a, b) => a - b);
-      const firstPunch = key.punches[0];
-      const lastPunch = key.punches[key.punches.length - 1];
+      let firstPunch = key.punches[0];
+      let lastPunch = key.punches[key.punches.length - 1];
+      let totalPunches = key.punches.length;
 
-      const durationMs = lastPunch.getTime() - firstPunch.getTime();
-      const hoursWorked =
-        key.punches.length > 1
-          ? parseFloat((durationMs / (1000 * 60 * 60)).toFixed(2))
-          : 8.0;
+      if (dbAvailable) {
+        try {
+          const existingAtt = await prisma.attendanceRecord.findUnique({
+            where: {
+              userId_date: {
+                userId: key.user.id,
+                date: key.date,
+              },
+            },
+          });
 
-      const formatTime = (d) =>
-        d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true });
+          if (existingAtt) {
+            if (existingAtt.firstPunchAt && existingAtt.firstPunchAt < firstPunch) {
+              firstPunch = existingAtt.firstPunchAt;
+            }
+            if (existingAtt.lastPunchAt && existingAtt.lastPunchAt > lastPunch) {
+              lastPunch = existingAtt.lastPunchAt;
+            }
+            totalPunches = Math.max(existingAtt.totalPunches + key.punches.length, 2);
+          }
+        } catch (err) {
+          console.warn("Existing attendance check fallback:", err.message);
+        }
+      }
 
-      const entryTime = formatTime(firstPunch);
-      const exitTime =
-        key.punches.length > 1
-          ? formatTime(lastPunch)
-          : formatTime(new Date(firstPunch.getTime() + 8 * 3600 * 1000));
+      const durationMs = Math.max(0, lastPunch.getTime() - firstPunch.getTime());
+      const hasDistinctExit = durationMs >= 60 * 1000; // at least 1 min between first and last punch
+      const hoursWorked = hasDistinctExit
+        ? parseFloat((durationMs / (1000 * 60 * 60)).toFixed(2))
+        : 0;
+
+      const entryTime = formatIstTime(firstPunch);
+      const exitTime = hasDistinctExit ? formatIstTime(lastPunch) : null;
+      const attStatus = !hasDistinctExit ? "ACTIVE" : hoursWorked < 4.5 ? "HALF_DAY" : "PRESENT";
+
+      if (dbAvailable) {
+        try {
+          await prisma.attendanceRecord.upsert({
+            where: {
+              userId_date: {
+                userId: key.user.id,
+                date: key.date,
+              },
+            },
+            update: {
+              firstPunchAt: firstPunch,
+              lastPunchAt: lastPunch,
+              entryTime,
+              exitTime,
+              hoursWorked,
+              totalPunches,
+              status: attStatus,
+              source: "ESSL_BIOMETRIC",
+            },
+            create: {
+              userId: key.user.id,
+              date: key.date,
+              firstPunchAt: firstPunch,
+              lastPunchAt: lastPunch,
+              entryTime,
+              exitTime,
+              hoursWorked,
+              totalPunches,
+              status: attStatus,
+              source: "ESSL_BIOMETRIC",
+            },
+          });
+        } catch (err) {
+          console.warn("Attendance upsert error:", err.message);
+        }
+      } else {
+        if (!globalMemory.__ERP_ATTENDANCE__) globalMemory.__ERP_ATTENDANCE__ = [];
+        const idx = globalMemory.__ERP_ATTENDANCE__.findIndex(
+          (a) => a.userId === key.user.id && a.date.slice(0, 10) === key.dateStr
+        );
+        const rec = {
+          id: `att-${key.user.id}-${key.dateStr}`,
+          userId: key.user.id,
+          date: key.date.toISOString(),
+          firstPunchAt: firstPunch.toISOString(),
+          lastPunchAt: lastPunch.toISOString(),
+          entryTime,
+          exitTime,
+          hoursWorked,
+          totalPunches,
+          status: attStatus,
+          source: "ESSL_BIOMETRIC",
+          updatedAt: new Date().toISOString(),
+        };
+        if (idx !== -1) globalMemory.__ERP_ATTENDANCE__[idx] = rec;
+        else globalMemory.__ERP_ATTENDANCE__.push(rec);
+      }
 
       // Check if this date was a Sunday (weekly off)
       const dayOfWeek = key.date.getUTCDay(); // 0 = Sunday
       const isSunday = dayOfWeek === 0;
 
-      // If Sunday or off-day worked, auto-create or update CompOffRequest
-      if (isSunday && hoursWorked >= 4.0) {
-        if (await isPrismaAvailable()) {
-          try {
-            const existingClaim = await prisma.compOffRequest.findFirst({
-              where: {
+      // If Sunday or off-day worked >= 4 hrs, auto-create or update CompOffRequest
+      if (isSunday && hoursWorked >= 4.0 && dbAvailable) {
+        try {
+          const existingClaim = await prisma.compOffRequest.findFirst({
+            where: {
+              userId: key.user.id,
+              date: key.date,
+            },
+          });
+
+          if (!existingClaim) {
+            await prisma.compOffRequest.create({
+              data: {
                 userId: key.user.id,
                 date: key.date,
+                entryTime,
+                exitTime: exitTime || formatIstTime(lastPunch),
+                hoursWorked,
+                reason: `eSSL Biometric Attendance: Auto-detected weekend duty (${hoursWorked} hrs).`,
+                status: "PENDING",
               },
             });
-
-            if (!existingClaim) {
-              await prisma.compOffRequest.create({
-                data: {
-                  userId: key.user.id,
-                  date: key.date,
-                  entryTime,
-                  exitTime,
-                  hoursWorked,
-                  reason: `eSSL Biometric Attendance: Auto-detected weekend duty (${hoursWorked} hrs).`,
-                  status: "PENDING",
-                },
-              });
-            } else {
-              await prisma.compOffRequest.update({
-                where: { id: existingClaim.id },
-                data: { entryTime, exitTime, hoursWorked },
-              });
-            }
-          } catch (err) {
-            console.warn("Auto compOff Prisma error:", err.message);
+          } else {
+            await prisma.compOffRequest.update({
+              where: { id: existingClaim.id },
+              data: {
+                entryTime,
+                exitTime: exitTime || formatIstTime(lastPunch),
+                hoursWorked,
+              },
+            });
           }
+        } catch (err) {
+          console.warn("Auto compOff Prisma error:", err.message);
         }
       }
 
@@ -1893,11 +2073,13 @@ export const dataStore = {
       results.push({
         employee: key.user.name,
         employeeId: key.user.employeeId,
-        date: key.date.toISOString().slice(0, 10),
+        biometricId: key.user.biometricId || null,
+        date: key.dateStr,
         entryTime,
-        exitTime,
+        exitTime: exitTime || "Pending",
         hoursWorked,
-        totalPunches: key.punches.length,
+        totalPunches,
+        status: attStatus,
         isSundayDuty: isSunday,
       });
     }

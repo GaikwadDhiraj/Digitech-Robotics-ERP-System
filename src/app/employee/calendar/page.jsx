@@ -33,6 +33,7 @@ export default function EmployeeCalendarPage() {
   const [balances, setBalances] = useState([]);
   const [holidays, setHolidays] = useState([]);
   const [compOffs, setCompOffs] = useState([]);
+  const [attendanceRecords, setAttendanceRecords] = useState([]);
   const [calendarSetting, setCalendarSetting] = useState({ weeklyOffDay: "SUNDAY" });
   const [loading, setLoading] = useState(true);
 
@@ -164,20 +165,22 @@ export default function EmployeeCalendarPage() {
     if (!currentUser?.id) return;
     try {
       setLoading(true);
-      const [leavesRes, balancesRes, holidaysRes, compOffsRes, settingsRes] = await Promise.all([
+      const [leavesRes, balancesRes, holidaysRes, compOffsRes, settingsRes, attendanceRes] = await Promise.all([
         fetch(`/api/leaves?userId=${currentUser.id}`),
         fetch(`/api/leave-balances?userId=${currentUser.id}&year=${selectedYear}`),
         fetch(`/api/holidays?year=${selectedYear}`),
         fetch(`/api/comp-offs?userId=${currentUser.id}`),
         fetch("/api/calendar-settings"),
+        fetch(`/api/attendance?userId=${currentUser.id}&year=${selectedYear}`),
       ]);
 
-      const [leavesData, balancesData, holidaysData, compOffsData, settingsData] = await Promise.all([
+      const [leavesData, balancesData, holidaysData, compOffsData, settingsData, attendanceData] = await Promise.all([
         leavesRes.json(),
         balancesRes.json(),
         holidaysRes.json(),
         compOffsRes.json(),
         settingsRes.json(),
+        attendanceRes.json(),
       ]);
 
       if (leavesData.success) setLeaves(leavesData.data);
@@ -185,6 +188,9 @@ export default function EmployeeCalendarPage() {
       if (holidaysData.success) setHolidays(holidaysData.data);
       if (compOffsData.success) setCompOffs(compOffsData.data);
       if (settingsData.success && settingsData.data) setCalendarSetting(settingsData.data);
+      if (attendanceData.success && Array.isArray(attendanceData.data)) {
+        setAttendanceRecords(attendanceData.data);
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -328,6 +334,11 @@ export default function EmployeeCalendarPage() {
           })
         : null;
 
+      // Check for synced eSSL biometric attendance record on this day
+      const attendance = !isPreJoining
+        ? attendanceRecords.find((a) => (a.date || "").split("T")[0] === dateString)
+        : null;
+
       days.push({
         dayNumber: day,
         dateString,
@@ -343,6 +354,7 @@ export default function EmployeeCalendarPage() {
         holidayOverride: holiday,
         leave,
         compOff,
+        attendance,
       });
     }
 
@@ -362,7 +374,7 @@ export default function EmployeeCalendarPage() {
     }
 
     return days;
-  }, [selectedYear, selectedMonth, holidays, leaves, compOffs, calendarSetting, joinDateStr, systemToday]);
+  }, [selectedYear, selectedMonth, holidays, leaves, compOffs, attendanceRecords, calendarSetting, joinDateStr, systemToday]);
 
   const openCompOffModal = (dateStr) => {
     setCompOffForm({
@@ -1334,17 +1346,17 @@ export default function EmployeeCalendarPage() {
                             Today (Active)
                           </span>
                           <span className="text-[9px] text-emerald-700 font-extrabold bg-emerald-100 px-1 py-0.2 rounded">
-                            In Progress
+                            {cell.attendance ? "eSSL Live" : "In Progress"}
                           </span>
                         </div>
                         <div className="flex items-center justify-between text-[9px] text-emerald-950 font-semibold pt-1 border-t border-emerald-200/60">
                           <span className="flex items-center gap-0.5" title="Login / Entry Time">
                             <LogIn className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
-                            <strong>09:15 AM</strong>
+                            <strong>{cell.attendance?.entryTime || "09:15 AM"}</strong>
                           </span>
                           <span className="flex items-center gap-0.5" title="Logout / Exit Time">
                             <LogOut className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
-                            <strong>06:30 PM</strong>
+                            <strong>{cell.attendance ? (cell.attendance.exitTime || "Active") : "06:30 PM"}</strong>
                           </span>
                         </div>
                       </div>
@@ -1359,17 +1371,19 @@ export default function EmployeeCalendarPage() {
                             Present
                           </span>
                           <span className="text-[9px] text-emerald-700 font-extrabold bg-emerald-100/90 px-1 py-0.2 rounded">
-                            9h 15m
+                            {cell.attendance?.hoursWorked
+                              ? `${Math.floor(cell.attendance.hoursWorked)}h ${Math.round((cell.attendance.hoursWorked % 1) * 60)}m`
+                              : "9h 15m"}
                           </span>
                         </div>
                         <div className="flex items-center justify-between text-[9px] text-emerald-950 font-semibold pt-1 border-t border-emerald-200/60">
                           <span className="flex items-center gap-0.5" title="Login / Entry Time">
                             <LogIn className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
-                            <strong>09:15 AM</strong>
+                            <strong>{cell.attendance?.entryTime || "09:15 AM"}</strong>
                           </span>
                           <span className="flex items-center gap-0.5" title="Logout / Exit Time">
                             <LogOut className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
-                            <strong>06:30 PM</strong>
+                            <strong>{cell.attendance?.exitTime || "06:30 PM"}</strong>
                           </span>
                         </div>
                       </div>

@@ -69,6 +69,7 @@ export default function AdminEmployeesPage() {
     personalEmail: "",
     phone: "",
     employeeId: "",
+    biometricId: "",
     department: "Engineering",
     designation: "",
     role: "EMPLOYEE",
@@ -141,6 +142,7 @@ export default function AdminEmployeesPage() {
       personalEmail: "",
       phone: "",
       employeeId: generatedId,
+      biometricId: "",
       department: defaultDept,
       designation: "",
       role: "EMPLOYEE",
@@ -198,6 +200,7 @@ export default function AdminEmployeesPage() {
       personalEmail: emp.personalEmail || "",
       phone: emp.phone || "",
       employeeId: emp.employeeId || "",
+      biometricId: emp.biometricId || "",
       department: emp.department || "Engineering",
       designation: emp.designation || "",
       role: emp.role || "EMPLOYEE",
@@ -512,8 +515,16 @@ export default function AdminEmployeesPage() {
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5 mt-0.5">
+                              <div className="text-[11px] font-mono text-slate-400 flex items-center flex-wrap gap-1.5 mt-0.5">
                                 <span className="bg-slate-100 px-1.5 py-0.2 rounded font-medium">{emp.employeeId}</span>
+                                {emp.biometricId && (
+                                  <span
+                                    title="Mapped eTimeTrackLite / eSSL Machine ID"
+                                    className="bg-teal-50 text-teal-800 border border-teal-200 px-1.5 py-0.2 rounded font-semibold"
+                                  >
+                                    eTimeTrack: {emp.biometricId}
+                                  </span>
+                                )}
                                 <span>•</span>
                                 <span>{emp.email}</span>
                               </div>
@@ -725,6 +736,21 @@ export default function AdminEmployeesPage() {
                         onChange={handleInputChange}
                         required
                         className="w-full text-xs font-mono bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-900 focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center justify-between gap-1">
+                        <span>eTimeTrack / Biometric ID</span>
+                        <span className="text-[10px] text-teal-700 font-bold">eSSL Sync</span>
+                      </label>
+                      <input
+                        type="text"
+                        name="biometricId"
+                        value={formData.biometricId}
+                        onChange={handleInputChange}
+                        placeholder="e.g. 1, 101 (from eTimeTrack)"
+                        className="w-full text-xs font-mono bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-900 focus:ring-2 focus:ring-teal-500"
                       />
                     </div>
 
@@ -1160,6 +1186,12 @@ export default function AdminEmployeesPage() {
                   <div>
                     <span className="text-[10px] text-slate-400 font-bold uppercase">Employee ID</span>
                     <div className="font-mono font-bold text-slate-800">{viewingProfile.employeeId}</div>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-slate-400 font-bold uppercase">eTimeTrack / Biometric ID</span>
+                    <div className="font-mono font-bold text-teal-800">
+                      {viewingProfile.biometricId || "Not Mapped"}
+                    </div>
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-400 font-bold uppercase">Department</span>

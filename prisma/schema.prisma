@@ -66,9 +66,11 @@ model User {
   emergencyContact      String?
   avatarUrl             String?
   bio                   String?
+  biometricId           String?         // eTimeTrackLite / eSSL Machine Employee ID
   leaves                LeaveRequest[]
   leaveBalances         LeaveBalance[]
   compOffRequests       CompOffRequest[]
+  attendanceRecords     AttendanceRecord[]
   createdAt             DateTime        @default(now())
   updatedAt             DateTime        @updatedAt
 }
@@ -165,4 +167,23 @@ model CompOffRequest {
   actionBy      String?
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
+}
+
+model AttendanceRecord {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date          DateTime // Normalized UTC midnight of attendance date (YYYY-MM-DDT00:00:00.000Z)
+  firstPunchAt  DateTime?
+  lastPunchAt   DateTime?
+  entryTime     String
+  exitTime      String?
+  hoursWorked   Float    @default(0)
+  totalPunches  Int      @default(1)
+  status        String   @default("PRESENT") // PRESENT, HALF_DAY, ACTIVE
+  source        String   @default("ESSL_BIOMETRIC")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([userId, date])
 }

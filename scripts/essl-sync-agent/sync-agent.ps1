@@ -142,19 +142,80 @@ function Fetch-PunchesFromMssql($dbCfg, $lastSyncTime) {
 }
 
 function Fetch-PunchesFromAccess($dbCfg, $lastSyncTime) {
-    $mdbPath = if ($dbCfg.accessMdbPath) { $dbCfg.accessMdbPath } else { "C:\Program Files (x86)\eTimeTrackLite\eTimeTrackLite.mdb" }
-    $connStr = "Driver={Microsoft Access Driver (*.mdb, *.accdb)};Dbq=$mdbPath;"
-
+    $mdbPath = if ($dbCfg.accessMdbPath) { $dbCfg.accessMdbPath } else { "C:\Program Files (x86)\essl\eTimeTrackLite\eTimeTrackLite1.mdb" }
     $punches = New-Object System.Collections.ArrayList
     $maxTime = $lastSyncTime
 
-    $conn = New-Object System.Data.Odbc.OdbcConnection($connStr)
+    if (-not (Test-Path $mdbPath)) {
+        Write-Host "[WARNING] Access database file not found at: $mdbPath" -ForegroundColor Yellow
+        return @{ Punches = $punches; MaxTime = $maxTime }
+    }
+
+    # Try built-in 32-bit Jet OLEDB first, then ACE OLEDB, then ODBC
+    $providers = @(
+        "Provider=Microsoft.Jet.OLEDB.4.0;Data Source=$mdbPath;",
+        "Provider=Microsoft.ACE.OLEDB.12.0;Data Source=$mdbPath;"
+    )
+
+    $conn = $null
+    $connected = $false
+    $lastErr = ""
+
+    foreach ($pStr in $providers) {
+        try {
+            $testConn = New-Object System.Data.OleDb.OleDbConnection($pStr)
+            $testConn.Open()
+            $conn = $testConn
+            $connected = $true
+            break
+        }
+        catch {
+            $lastErr = $_.Exception.Message
+            if ($testConn) { $testConn.Dispose() }
+        }
+    }
+
+    if (-not $connected) {
+        Write-Host "[WARNING] MS Access connection error: $lastErr" -ForegroundColor Yellow
+        Write-Host "   Tip: Ensure you launch via run-sync.bat (uses 32-bit PowerShell for .mdb support)." -ForegroundColor DarkYellow
+        return @{ Punches = $punches; MaxTime = $maxTime }
+    }
+
     try {
-        $conn.Open()
+        # Discover existing DeviceLogs tables in the .mdb database
+        $schemaTbl = $conn.GetOleDbSchemaTable([System.Data.OleDb.OleDbSchemaGuid]::Tables, $null)
+        $allTables = @()
+        foreach ($r in $schemaTbl.Rows) {
+            if ($r["TABLE_TYPE"] -eq "TABLE") {
+                $allTables += $r["TABLE_NAME"].ToString()
+            }
+        }
+
+        $now = Get-Date
+        $candidateTables = @(
+            "DeviceLogs_$($now.Month)_$($now.Year)",
+            "DeviceLogs_$($now.ToString('MM'))_$($now.Year)",
+            "DeviceLogs"
+        )
+
+        $tableName = $null
+        foreach ($cand in $candidateTables) {
+            $match = $allTables | Where-Object { $_ -ieq $cand } | Select-Object -First 1
+            if ($match) {
+                $tableName = $match
+                break
+            }
+        }
+
+        if (-not $tableName) {
+            Write-Host "[WARNING] Could not find DeviceLogs table inside '$mdbPath'." -ForegroundColor Yellow
+            return @{ Punches = $punches; MaxTime = $maxTime }
+        }
+
         $cmd = $conn.CreateCommand()
-        $cmd.CommandText = "SELECT TOP 200 UserId, LogDate, Direction FROM DeviceLogs WHERE LogDate > ? ORDER BY LogDate ASC"
-        $param = $cmd.Parameters.Add("@lastSync", [System.Data.Odbc.OdbcType]::DateTime)
-        $param.Value = [datetime]::Parse($lastSyncTime)
+        $lastSyncDt = [datetime]::Parse($lastSyncTime)
+        $accessDateLiteral = "#" + $lastSyncDt.ToString("MM/dd/yyyy HH:mm:ss") + "#"
+        $cmd.CommandText = "SELECT TOP 200 UserId, LogDate, Direction FROM [$tableName] WHERE LogDate > $accessDateLiteral ORDER BY LogDate ASC"
 
         $reader = $cmd.ExecuteReader()
         while ($reader.Read()) {
@@ -184,7 +245,7 @@ function Fetch-PunchesFromAccess($dbCfg, $lastSyncTime) {
         Write-Host "[WARNING] MS Access query error: $($_.Exception.Message)" -ForegroundColor Yellow
     }
     finally {
-        if ($conn.State -eq "Open") { $conn.Close() }
+        if ($conn -and $conn.State -eq "Open") { $conn.Close() }
     }
 
     return @{ Punches = $punches; MaxTime = $maxTime }
