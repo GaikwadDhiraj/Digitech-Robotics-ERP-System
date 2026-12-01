@@ -1763,4 +1763,150 @@ export const dataStore = {
     const user = globalMemory.__ERP_EMPLOYEES__.find((e) => e.id === claim.userId);
     return { ...claim, user };
   },
+
+  // BIOMETRIC PUNCH PROCESSING (eSSL / eTimeTrackLite)
+  async processBiometricPunches(punches = []) {
+    let processedCount = 0;
+    let skippedCount = 0;
+    const results = [];
+
+    // Retrieve all active registered employees
+    let employees = [];
+    try {
+      employees = await this.getEmployees();
+    } catch (e) {
+      employees = globalMemory.__ERP_EMPLOYEES__ || [];
+    }
+
+    // Helper to find employee by various formats (e.g., "1", "001", "EMP-001")
+    const findEmployee = (rawId) => {
+      if (!rawId) return null;
+      const strId = String(rawId).trim().toUpperCase();
+      // Exact match
+      let emp = employees.find(
+        (e) =>
+          e.employeeId?.toUpperCase() === strId ||
+          e.id === strId ||
+          e.email?.toUpperCase() === strId
+      );
+      if (emp) return emp;
+
+      // Extract numeric part (e.g. "EMP-001" -> 1, or "1" -> 1)
+      const numMatch = strId.match(/\d+/);
+      if (numMatch) {
+        const num = parseInt(numMatch[0], 10);
+        emp = employees.find((e) => {
+          const empNumMatch = e.employeeId?.match(/\d+/);
+          return empNumMatch && parseInt(empNumMatch[0], 10) === num;
+        });
+      }
+      return emp;
+    };
+
+    // Group punches by employee + date
+    const grouped = {};
+    for (const p of punches) {
+      const emp = findEmployee(p.employeeId || p.userId || p.enrollNo);
+      if (!emp) {
+        skippedCount++;
+        continue;
+      }
+
+      const punchDate = new Date(p.punchTime || p.logDate || p.timestamp);
+      if (isNaN(punchDate.getTime())) {
+        skippedCount++;
+        continue;
+      }
+
+      const dateKey = `${emp.id}_${punchDate.toISOString().slice(0, 10)}`;
+      if (!grouped[dateKey]) {
+        grouped[dateKey] = {
+          user: emp,
+          date: new Date(punchDate.toISOString().slice(0, 10) + "T00:00:00Z"),
+          punches: [],
+        };
+      }
+      grouped[dateKey].punches.push(punchDate);
+    }
+
+    // Process each employee-day
+    for (const key of Object.values(grouped)) {
+      key.punches.sort((a, b) => a - b);
+      const firstPunch = key.punches[0];
+      const lastPunch = key.punches[key.punches.length - 1];
+
+      const durationMs = lastPunch.getTime() - firstPunch.getTime();
+      const hoursWorked =
+        key.punches.length > 1
+          ? parseFloat((durationMs / (1000 * 60 * 60)).toFixed(2))
+          : 8.0;
+
+      const formatTime = (d) =>
+        d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true });
+
+      const entryTime = formatTime(firstPunch);
+      const exitTime =
+        key.punches.length > 1
+          ? formatTime(lastPunch)
+          : formatTime(new Date(firstPunch.getTime() + 8 * 3600 * 1000));
+
+      // Check if this date was a Sunday (weekly off)
+      const dayOfWeek = key.date.getUTCDay(); // 0 = Sunday
+      const isSunday = dayOfWeek === 0;
+
+      // If Sunday or off-day worked, auto-create or update CompOffRequest
+      if (isSunday && hoursWorked >= 4.0) {
+        if (await isPrismaAvailable()) {
+          try {
+            const existingClaim = await prisma.compOffRequest.findFirst({
+              where: {
+                userId: key.user.id,
+                date: key.date,
+              },
+            });
+
+            if (!existingClaim) {
+              await prisma.compOffRequest.create({
+                data: {
+                  userId: key.user.id,
+                  date: key.date,
+                  entryTime,
+                  exitTime,
+                  hoursWorked,
+                  reason: `eSSL Biometric Attendance: Auto-detected weekend duty (${hoursWorked} hrs).`,
+                  status: "PENDING",
+                },
+              });
+            } else {
+              await prisma.compOffRequest.update({
+                where: { id: existingClaim.id },
+                data: { entryTime, exitTime, hoursWorked },
+              });
+            }
+          } catch (err) {
+            console.warn("Auto compOff Prisma error:", err.message);
+          }
+        }
+      }
+
+      processedCount += key.punches.length;
+      results.push({
+        employee: key.user.name,
+        employeeId: key.user.employeeId,
+        date: key.date.toISOString().slice(0, 10),
+        entryTime,
+        exitTime,
+        hoursWorked,
+        totalPunches: key.punches.length,
+        isSundayDuty: isSunday,
+      });
+    }
+
+    return {
+      processedCount,
+      skippedCount,
+      daysRecorded: results.length,
+      records: results,
+    };
+  },
 };

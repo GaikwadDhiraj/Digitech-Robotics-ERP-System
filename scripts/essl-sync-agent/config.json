@@ -1,0 +1,13 @@
+{
+  "erpUrl": "https://digitech-robotics-erp-system.vercel.app/api/biometric/sync",
+  "apiKey": "digitech-essl-secret-key-2026",
+  "syncIntervalSeconds": 60,
+  "database": {
+    "type": "mssql",
+    "server": ".\\SQLEXPRESS",
+    "databaseName": "etimetracklite1",
+    "user": "",
+    "password": "",
+    "accessMdbPath": "C:\\Program Files (x86)\\eTimeTrackLite\\eTimeTrackLite.mdb"
+  }
+}
