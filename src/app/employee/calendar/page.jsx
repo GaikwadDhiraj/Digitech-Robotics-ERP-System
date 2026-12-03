@@ -72,11 +72,11 @@ export default function EmployeeCalendarPage() {
     }
   }, [currentUser?.joinDate]);
 
-  // Month & Year state (default to joining month & year if joining is after Nov 2026, otherwise current month)
+  // Month & Year state (primary default is always the current real-world month)
   const [selectedYear, setSelectedYear] = useState(2026);
-  const [selectedMonth, setSelectedMonth] = useState(10); // 0-indexed: 10 = November
+  const [selectedMonth, setSelectedMonth] = useState(11); // 0-indexed: 11 = December
 
-  // Ensure calendar starts from employee's joining date
+  // Ensure calendar never shows months prior to employee's joining date
   useEffect(() => {
     if (joinDateStr) {
       // If currently selected month/year is before joining date, advance to joining date
@@ -85,7 +85,7 @@ export default function EmployeeCalendarPage() {
         setSelectedMonth(joinMonth);
       }
     }
-  }, [joinDateStr, joinYear, joinMonth]);
+  }, [joinDateStr, joinYear, joinMonth, selectedYear, selectedMonth]);
 
   // Hover state for Circular Analysis
   const [hoveredSegment, setHoveredSegment] = useState(null);
@@ -120,9 +120,9 @@ export default function EmployeeCalendarPage() {
   // Current real-world reference date (initialized with stable default, hydrated in useEffect)
   const [systemToday, setSystemToday] = useState({
     year: 2026,
-    month: 10, // November
-    day: 21,
-    dateString: "2026-11-21",
+    month: 11, // December
+    day: 1,
+    dateString: "2026-12-01",
   });
 
   useEffect(() => {
@@ -133,11 +133,9 @@ export default function EmployeeCalendarPage() {
     const ds = `${curY}-${String(curM + 1).padStart(2, "0")}-${String(curD).padStart(2, "0")}`;
     setSystemToday({ year: curY, month: curM, day: curD, dateString: ds });
 
-    // Guard: Prevent user from viewing future months beyond current month
-    if (selectedYear > curY || (selectedYear === curY && selectedMonth > curM)) {
-      setSelectedYear(curY);
-      setSelectedMonth(curM);
-    }
+    // Primary view: always open on the current real-world month & year
+    setSelectedYear(curY);
+    setSelectedMonth(curM);
   }, []);
 
   // Dynamic years list: starts from employee's joining year and capped at current year (NO FUTURE YEARS)
@@ -1126,6 +1124,7 @@ export default function EmployeeCalendarPage() {
                   {availableMonths.map((m) => (
                     <option key={m.value} value={m.value} className="text-slate-900 bg-white">
                       {m.label}
+                      {selectedYear === systemToday.year && m.value === systemToday.month ? " (Current)" : ""}
                     </option>
                   ))}
                 </select>
@@ -1149,9 +1148,16 @@ export default function EmployeeCalendarPage() {
               {/* Today / Current Month Quick Button */}
               <button
                 onClick={currentMonth}
-                className="px-3 py-2 text-xs font-bold text-rose-200 bg-rose-900/60 hover:bg-rose-900 border border-rose-700/60 rounded-xl transition cursor-pointer"
+                disabled={selectedYear === systemToday.year && selectedMonth === systemToday.month}
+                className={`px-3 py-2 text-xs font-bold rounded-xl transition ${
+                  selectedYear === systemToday.year && selectedMonth === systemToday.month
+                    ? "text-emerald-200 bg-emerald-900/40 border border-emerald-600/40 cursor-default"
+                    : "text-white bg-rose-600 hover:bg-rose-500 border border-rose-400/60 shadow-sm cursor-pointer"
+                }`}
               >
-                Current Month
+                {selectedYear === systemToday.year && selectedMonth === systemToday.month
+                  ? "Current Month"
+                  : "Back to Current Month"}
               </button>
 
               {/* Prev / Next Arrows */}

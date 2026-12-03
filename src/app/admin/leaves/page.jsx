@@ -53,7 +53,7 @@ export default function AdminLeaveSanctionsPage() {
     defaultStartTime: "09:15 AM",
     defaultEndTime: "06:30 PM",
   });
-  const [calendarMonth, setCalendarMonth] = useState(10); // 10 = November 2026
+  const [calendarMonth, setCalendarMonth] = useState(11); // 11 = December 2026
   const [calendarYear, setCalendarYear] = useState(2026);
 
   const [loading, setLoading] = useState(true);
@@ -297,6 +297,9 @@ export default function AdminLeaveSanctionsPage() {
   };
 
   useEffect(() => {
+    const now = new Date();
+    setCalendarMonth(now.getMonth());
+    setCalendarYear(now.getFullYear());
     loadData();
   }, []);
 
