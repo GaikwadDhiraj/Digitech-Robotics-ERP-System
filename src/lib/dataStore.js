@@ -1,4 +1,9 @@
 import { prisma } from "./prisma.js";
+import {
+  notifyAdmins,
+  notifyUser,
+  ensureTomorrowHolidayNotifications,
+} from "./notifications.js";
 
 // Default leave policies for the year (1 Jan - 31 Dec)
 const defaultLeavePolicies = [
@@ -1097,6 +1102,15 @@ export const dataStore = {
           },
         });
 
+        const startFmt = new Date(created.startDate).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+        const endFmt = new Date(created.endDate).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+        notifyAdmins({
+          title: "New Leave Application",
+          message: `${created.user?.name || "An employee"} (${created.user?.employeeId || ""}) applied for ${daysCount} day(s) of ${data.leaveType} (${startFmt}${startFmt !== endFmt ? ` - ${endFmt}` : ""}).`,
+          type: "LEAVE_SUBMITTED",
+          link: "/admin/leaves",
+        }).catch(() => {});
+
         return {
           ...created,
           startDate: created.startDate.toISOString(),
@@ -1112,6 +1126,12 @@ export const dataStore = {
     globalMemory.__ERP_LEAVES__.unshift(newLeave);
 
     const user = globalMemory.__ERP_EMPLOYEES__.find((e) => e.id === data.userId);
+    notifyAdmins({
+      title: "New Leave Application",
+      message: `${user?.name || "An employee"} applied for ${daysCount} day(s) of ${data.leaveType}.`,
+      type: "LEAVE_SUBMITTED",
+      link: "/admin/leaves",
+    }).catch(() => {});
     return { ...newLeave, user };
   },
 
@@ -1206,6 +1226,18 @@ export const dataStore = {
             }
           }
 
+          if (status === "APPROVED" || status === "REJECTED") {
+            notifyUser({
+              userId: leave.userId,
+              title: status === "APPROVED" ? "Leave Request Approved" : "Leave Request Rejected",
+              message: `Your ${leave.leaveType} request (${leave.daysCount} day(s)) was ${
+                status === "APPROVED" ? "approved" : "rejected"
+              } by ${actionBy || "Admin"}.${actionNotes ? ` Remarks: ${actionNotes}` : ""}`,
+              type: status === "APPROVED" ? "LEAVE_APPROVED" : "LEAVE_REJECTED",
+              link: "/employee/leaves",
+            }).catch(() => {});
+          }
+
           return {
             ...updated,
             startDate: updated.startDate.toISOString(),
@@ -1269,6 +1301,17 @@ export const dataStore = {
     }
 
     const user = globalMemory.__ERP_EMPLOYEES__.find((e) => e.id === leave.userId);
+    if (status === "APPROVED" || status === "REJECTED") {
+      notifyUser({
+        userId: leave.userId,
+        title: status === "APPROVED" ? "Leave Request Approved" : "Leave Request Rejected",
+        message: `Your ${leave.leaveType} request (${leave.daysCount} day(s)) was ${
+          status === "APPROVED" ? "approved" : "rejected"
+        } by ${actionBy || "Admin"}.${actionNotes ? ` Remarks: ${actionNotes}` : ""}`,
+        type: status === "APPROVED" ? "LEAVE_APPROVED" : "LEAVE_REJECTED",
+        link: "/employee/leaves",
+      }).catch(() => {});
+    }
     return { ...globalMemory.__ERP_LEAVES__[index], user };
   },
 
@@ -1334,10 +1377,14 @@ export const dataStore = {
             isWorkingDay: newH.isWorkingDay,
           },
         });
-        return {
+        const createdHoliday = {
           ...created,
           date: created.date.toISOString().split("T")[0],
         };
+        if (!createdHoliday.isWorkingDay) {
+          ensureTomorrowHolidayNotifications(this.getHolidays.bind(this), true).catch(() => {});
+        }
+        return createdHoliday;
       } catch (err) {
         console.warn("Prisma create holiday fallback:", err.message);
       }
@@ -1348,6 +1395,9 @@ export const dataStore = {
       globalMemory.__ERP_HOLIDAYS__[idx] = newH;
     } else {
       globalMemory.__ERP_HOLIDAYS__.push(newH);
+    }
+    if (!newH.isWorkingDay) {
+      ensureTomorrowHolidayNotifications(this.getHolidays.bind(this), true).catch(() => {});
     }
     return newH;
   },
@@ -1669,6 +1719,13 @@ export const dataStore = {
             },
           },
         });
+        const dateFmt = new Date(created.date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+        notifyAdmins({
+          title: "New Comp Off Claim",
+          message: `${created.user?.name || "An employee"} (${created.user?.employeeId || ""}) claimed +1 Comp Off for duty on ${dateFmt} (${newClaim.hoursWorked} hrs).`,
+          type: "COMPOFF_SUBMITTED",
+          link: "/admin/leaves?tab=compoff",
+        }).catch(() => {});
         return created;
       } catch (err) {
         console.warn("Prisma compOff create fallback:", err.message);
@@ -1677,6 +1734,12 @@ export const dataStore = {
 
     globalMemory.__ERP_COMP_OFFS__.push(newClaim);
     const user = globalMemory.__ERP_EMPLOYEES__.find((e) => e.id === newClaim.userId);
+    notifyAdmins({
+      title: "New Comp Off Claim",
+      message: `${user?.name || "An employee"} claimed +1 Comp Off for duty on ${newClaim.date.slice(0, 10)}.`,
+      type: "COMPOFF_SUBMITTED",
+      link: "/admin/leaves?tab=compoff",
+    }).catch(() => {});
     return { ...newClaim, user };
   },
 
@@ -1701,6 +1764,21 @@ export const dataStore = {
 
         // Recalculate Comp-Off balance with 60-day validity window
         await this.calculateCompOffBalanceForUser(updated.userId, 2026);
+
+        if (status === "APPROVED" || status === "REJECTED") {
+          const dateFmt = new Date(updated.date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+          notifyUser({
+            userId: updated.userId,
+            title: status === "APPROVED" ? "Comp Off Approved (+1 Day)" : "Comp Off Claim Rejected",
+            message: `Your Comp Off claim for ${dateFmt} was ${
+              status === "APPROVED"
+                ? "approved (+1 Compensatory Off credited, valid for 60 days)"
+                : "rejected"
+            } by ${actionBy || "Admin"}.${actionNotes ? ` Remarks: ${actionNotes}` : ""}`,
+            type: status === "APPROVED" ? "COMPOFF_APPROVED" : "COMPOFF_REJECTED",
+            link: "/employee/calendar",
+          }).catch(() => {});
+        }
 
         return updated;
       } catch (err) {
@@ -1768,6 +1846,17 @@ export const dataStore = {
     }
 
     const user = globalMemory.__ERP_EMPLOYEES__.find((e) => e.id === claim.userId);
+    if (status === "APPROVED" || status === "REJECTED") {
+      notifyUser({
+        userId: claim.userId,
+        title: status === "APPROVED" ? "Comp Off Approved (+1 Day)" : "Comp Off Claim Rejected",
+        message: `Your Comp Off claim for ${String(claim.date).slice(0, 10)} was ${
+          status === "APPROVED" ? "approved (+1 Compensatory Off credited, valid for 60 days)" : "rejected"
+        } by ${actionBy || "Admin"}.`,
+        type: status === "APPROVED" ? "COMPOFF_APPROVED" : "COMPOFF_REJECTED",
+        link: "/employee/calendar",
+      }).catch(() => {});
+    }
     return { ...claim, user };
   },
 

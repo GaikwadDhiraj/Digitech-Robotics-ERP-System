@@ -3,6 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { useAuth } from "@/context/AuthContext";
+import NotificationBell from "@/components/NotificationBell";
 import { 
   SignInButton, 
   SignUpButton, 
@@ -94,6 +95,9 @@ export default function Header({ onToggleMobileMenu }) {
             <span className="sm:hidden">Staff</span>
           </div>
         )}
+
+        {/* Notification Bell with Unread Badge & Device Push Controls */}
+        <NotificationBell />
 
         {/* Current User Info & Single Profile Image / Account Menu */}
         <div className="flex items-center gap-2.5 sm:gap-3 pl-2 sm:pl-3 border-l border-slate-200">

@@ -1,5 +1,5 @@
 // Digitech ERP System - Service Worker
-const CACHE_NAME = 'digitech-erp-cache-v1';
+const CACHE_NAME = 'digitech-erp-cache-v2';
 const PRECACHE_ASSETS = [
   '/',
   '/favicon.ico',
@@ -80,4 +80,89 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(req).catch(() => caches.match(req))
   );
+});
+
+// Helper to update installed PWA app icon unread badge counter
+function updateSwAppBadge(count) {
+  try {
+    if (self.navigator && 'setAppBadge' in self.navigator) {
+      if (count > 0) {
+        self.navigator.setAppBadge(count).catch(() => {});
+      } else if ('clearAppBadge' in self.navigator) {
+        self.navigator.clearAppBadge().catch(() => {});
+      }
+    }
+  } catch (e) {}
+}
+
+// Listen for Web Push notifications (even when the installed app is closed/backgrounded)
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'Digitech ERP System',
+    body: 'You have a new notification.',
+    link: '/',
+    tag: 'digitech-erp-notif',
+    unreadCount: 1,
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = { ...payload, ...parsed };
+    } catch (e) {
+      payload.body = event.data.text() || payload.body;
+    }
+  }
+
+  const options = {
+    body: payload.body,
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    tag: payload.tag || 'digitech-erp-notif',
+    renotify: true,
+    vibrate: [200, 100, 200],
+    data: {
+      url: payload.link || '/',
+    },
+  };
+
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(payload.title, options),
+      Promise.resolve(updateSwAppBadge(Number(payload.unreadCount || 0))),
+    ])
+  );
+});
+
+// Focus/open the ERP app and navigate directly when a notification is tapped
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          client.focus();
+          if ('navigate' in client) {
+            return client.navigate(targetUrl);
+          }
+          return client;
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+    })
+  );
+});
+
+// Support direct badge updates from client pages
+self.addEventListener('message', (event) => {
+  if (!event.data) return;
+  if (event.data.type === 'SET_BADGE') {
+    updateSwAppBadge(Number(event.data.count || 0));
+  } else if (event.data.type === 'CLEAR_BADGE') {
+    updateSwAppBadge(0);
+  }
 });

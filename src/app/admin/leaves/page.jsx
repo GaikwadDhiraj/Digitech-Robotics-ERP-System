@@ -300,7 +300,27 @@ export default function AdminLeaveSanctionsPage() {
     const now = new Date();
     setCalendarMonth(now.getMonth());
     setCalendarYear(now.getFullYear());
+
+    const syncTabFromUrl = (urlStr) => {
+      try {
+        const search = urlStr
+          ? new URL(urlStr, window.location.origin).search
+          : window.location.search;
+        const tabParam = new URLSearchParams(search).get("tab");
+        if (tabParam && ["requests", "compoff", "policies", "calendar"].includes(tabParam)) {
+          setActiveTab(tabParam);
+        }
+      } catch {}
+    };
+
+    if (typeof window !== "undefined") {
+      syncTabFromUrl();
+    }
+    const onNav = (e) => syncTabFromUrl(e?.detail);
+    window.addEventListener("digitech-navigate", onNav);
+
     loadData();
+    return () => window.removeEventListener("digitech-navigate", onNav);
   }, []);
 
   // Handle Sanction Action (Approve / Reject)

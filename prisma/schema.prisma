@@ -71,6 +71,8 @@ model User {
   leaveBalances         LeaveBalance[]
   compOffRequests       CompOffRequest[]
   attendanceRecords     AttendanceRecord[]
+  notifications         Notification[]
+  pushSubscriptions     PushSubscription[]
   createdAt             DateTime        @default(now())
   updatedAt             DateTime        @updatedAt
 }
@@ -186,4 +188,39 @@ model AttendanceRecord {
   updatedAt     DateTime @updatedAt
 
   @@unique([userId, date])
+}
+
+model Notification {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title      String
+  message    String
+  type       String   @default("INFO") // LEAVE_SUBMITTED, LEAVE_APPROVED, LEAVE_REJECTED, COMPOFF_SUBMITTED, COMPOFF_APPROVED, COMPOFF_REJECTED, HOLIDAY_REMINDER
+  link       String?
+  isRead     Boolean  @default(false)
+  dedupeKey  String?
+  createdAt  DateTime @default(now())
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, isRead, createdAt])
+}
+
+model PushSubscription {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint   String   @unique
+  p256dh     String
+  auth       String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model AppSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
 }
