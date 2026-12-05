@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import DashboardShell from "@/components/DashboardShell";
 import Pagination from "@/components/Pagination";
+import MonthlyAttendanceCalendar from "@/components/MonthlyAttendanceCalendar";
 import { useAuth } from "@/context/AuthContext";
 import {
   User,
@@ -55,6 +56,7 @@ export default function AdminEmployeesPage() {
   const [isAddEditModalOpen, setIsAddEditModalOpen] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState(null);
   const [viewingProfile, setViewingProfile] = useState(null);
+  const [viewingCalendarEmployee, setViewingCalendarEmployee] = useState(null);
   const [viewingLeaveHistory, setViewingLeaveHistory] = useState(null);
   const [leaveHistoryRecords, setLeaveHistoryRecords] = useState([]);
   const [loadingLeaves, setLoadingLeaves] = useState(false);
@@ -577,11 +579,20 @@ export default function AdminEmployeesPage() {
                               <Eye className="w-4 h-4" />
                             </button>
 
+                            {/* View Employee Monthly Calendar */}
+                            <button
+                              onClick={() => setViewingCalendarEmployee(emp)}
+                              title="View Monthly Attendance Calendar"
+                              className="p-1.5 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition cursor-pointer"
+                            >
+                              <Calendar className="w-4 h-4" />
+                            </button>
+
                             {/* View Leave History */}
                             <button
                               onClick={() => openLeaveHistoryModal(emp)}
                               title="View Employee Leave History"
-                              className="p-1.5 text-slate-500 hover:text-purple-600 hover:bg-purple-50 rounded-lg transition"
+                              className="p-1.5 text-slate-500 hover:text-purple-600 hover:bg-purple-50 rounded-lg transition cursor-pointer"
                             >
                               <CalendarDays className="w-4 h-4" />
                             </button>
@@ -1172,12 +1183,26 @@ export default function AdminEmployeesPage() {
                     <p className="text-xs text-indigo-600 font-semibold">{viewingProfile.designation}</p>
                   </div>
                 </div>
-                <button
-                  onClick={() => setViewingProfile(null)}
-                  className="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = viewingProfile;
+                      setViewingProfile(null);
+                      setViewingCalendarEmployee(target);
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold transition cursor-pointer"
+                  >
+                    <Calendar className="w-3.5 h-3.5" />
+                    <span>Monthly Calendar</span>
+                  </button>
+                  <button
+                    onClick={() => setViewingProfile(null)}
+                    className="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
               </div>
 
               <div className="p-6 space-y-5 text-xs">
@@ -1549,6 +1574,19 @@ export default function AdminEmployeesPage() {
                   </div>
                 )}
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL 4: View Employee Monthly Attendance Calendar */}
+        {viewingCalendarEmployee && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in">
+            <div className="bg-slate-50 rounded-3xl border border-slate-200 shadow-2xl max-w-7xl w-full max-h-[92vh] overflow-y-auto p-4 sm:p-6">
+              <MonthlyAttendanceCalendar
+                targetUser={viewingCalendarEmployee}
+                isAdminView={true}
+                onClose={() => setViewingCalendarEmployee(null)}
+              />
             </div>
           </div>
         )}
