@@ -4,6 +4,7 @@ import {
   notifyUser,
   ensureTomorrowHolidayNotifications,
 } from "./notifications.js";
+import { normalizeDeptPermissions } from "./permissions.js";
 
 // Default leave policies for the year (1 Jan - 31 Dec)
 const defaultLeavePolicies = [
@@ -1513,34 +1514,44 @@ export const dataStore = {
             orderBy: { createdAt: "asc" },
           });
         }
-        return depts;
+        return depts.map((d) => ({
+          ...d,
+          permissions: normalizeDeptPermissions(d.permissions),
+        }));
       } catch (err) {
         console.warn("Prisma fallback for departments:", err.message);
       }
     }
-    return globalMemory.__ERP_DEPARTMENTS__;
+    return globalMemory.__ERP_DEPARTMENTS__.map((d) => ({
+      ...d,
+      permissions: normalizeDeptPermissions(d.permissions),
+    }));
   },
 
   async getDepartmentById(id) {
     if (await isPrismaAvailable()) {
       try {
-        return await prisma.department.findUnique({
+        const d = await prisma.department.findUnique({
           where: { id },
         });
+        return d ? { ...d, permissions: normalizeDeptPermissions(d.permissions) } : null;
       } catch (err) {
         console.warn("Prisma fallback:", err.message);
       }
     }
-    return globalMemory.__ERP_DEPARTMENTS__.find((d) => d.id === id) || null;
+    const found = globalMemory.__ERP_DEPARTMENTS__.find((d) => d.id === id);
+    return found ? { ...found, permissions: normalizeDeptPermissions(found.permissions) } : null;
   },
 
   async createDepartment(data) {
+    const normalizedPerms = normalizeDeptPermissions(data.permissions);
     const newDept = {
       id: "dept-" + Date.now(),
       name: data.name,
       code: (data.code || data.name.substring(0, 4)).toUpperCase().trim(),
       description: data.description || "",
       headName: data.headName || "",
+      permissions: normalizedPerms,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -1553,9 +1564,13 @@ export const dataStore = {
             code: newDept.code,
             description: newDept.description,
             headName: newDept.headName,
+            permissions: normalizedPerms,
           },
         });
-        return created;
+        return {
+          ...created,
+          permissions: normalizeDeptPermissions(created.permissions),
+        };
       } catch (err) {
         console.warn("Prisma create department fallback:", err.message);
       }
@@ -1566,17 +1581,26 @@ export const dataStore = {
   },
 
   async updateDepartment(id, data) {
+    const updatePayload = {
+      ...(data.name !== undefined ? { name: data.name } : {}),
+      ...(data.code !== undefined ? { code: data.code.toUpperCase().trim() } : {}),
+      ...(data.description !== undefined ? { description: data.description } : {}),
+      ...(data.headName !== undefined ? { headName: data.headName } : {}),
+      ...(data.permissions !== undefined
+        ? { permissions: normalizeDeptPermissions(data.permissions) }
+        : {}),
+    };
+
     if (await isPrismaAvailable()) {
       try {
-        return await prisma.department.update({
+        const updated = await prisma.department.update({
           where: { id },
-          data: {
-            name: data.name,
-            code: data.code ? data.code.toUpperCase().trim() : undefined,
-            description: data.description,
-            headName: data.headName,
-          },
+          data: updatePayload,
         });
+        return {
+          ...updated,
+          permissions: normalizeDeptPermissions(updated.permissions),
+        };
       } catch (err) {
         console.warn("Prisma update department fallback:", err.message);
       }
@@ -1586,8 +1610,7 @@ export const dataStore = {
     if (index === -1) return null;
     globalMemory.__ERP_DEPARTMENTS__[index] = {
       ...globalMemory.__ERP_DEPARTMENTS__[index],
-      ...data,
-      code: data.code ? data.code.toUpperCase().trim() : globalMemory.__ERP_DEPARTMENTS__[index].code,
+      ...updatePayload,
       updatedAt: new Date().toISOString(),
     };
     return globalMemory.__ERP_DEPARTMENTS__[index];

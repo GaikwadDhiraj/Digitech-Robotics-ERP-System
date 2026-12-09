@@ -1,15 +1,15 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useMemo } from "react";
 import { useUser } from "@clerk/nextjs";
+import { ADMIN_EMAIL, computeUserPermissions } from "@/lib/permissions";
 
 const AuthContext = createContext();
-
-const ADMIN_EMAIL = "dvgaikwad333@gmail.com";
 
 export function AuthProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
   const [employees, setEmployees] = useState([]);
+  const [departments, setDepartments] = useState([]);
   const [role, setRole] = useState("EMPLOYEE"); // "ADMIN" or "EMPLOYEE"
   const [isLoading, setIsLoading] = useState(true);
   const [authError, setAuthError] = useState(null);
@@ -17,6 +17,20 @@ export function AuthProvider({ children }) {
 
   // Clerk User hook
   const { isLoaded: isClerkLoaded, isSignedIn: isClerkSignedIn, user: clerkUser } = useUser();
+
+  const refreshDepartments = async () => {
+    try {
+      const res = await fetch("/api/departments");
+      const result = await res.json();
+      if (result.success && Array.isArray(result.data)) {
+        setDepartments(result.data);
+        return result.data;
+      }
+    } catch (err) {
+      console.error("Failed to load departments:", err);
+    }
+    return [];
+  };
 
   // Fetch employees list from DB (accessible to authenticated users)
   const refreshUsers = async () => {
@@ -39,6 +53,7 @@ export function AuthProvider({ children }) {
 
     if (!isClerkSignedIn) {
       setCurrentUser(null);
+      setDepartments([]);
       setIsAuthorized(false);
       setAuthError(null);
       setIsLoading(false);
@@ -69,13 +84,28 @@ export function AuthProvider({ children }) {
               setIsAuthorized(true);
               setAuthError(null);
 
-              // Set role
-              const userRole = resData.user.role || (email.toLowerCase() === ADMIN_EMAIL.toLowerCase() ? "ADMIN" : "EMPLOYEE");
-              setRole(userRole);
-              localStorage.setItem("digitech_erp_role", userRole);
+              // Load departments immediately so delegated manager permissions resolve before render
+              const loadedDepts = await refreshDepartments();
+              const resolvedPerms = computeUserPermissions(resData.user, loadedDepts);
+
+              const savedRole = localStorage.getItem("digitech_erp_role");
+              const isFullAdmin = resolvedPerms.isFullAdmin;
+              const hasDelegated = resolvedPerms.hasAnyDelegatedAccess;
+
+              let initialRole = resData.user.role || (isFullAdmin ? "ADMIN" : "EMPLOYEE");
+              if (hasDelegated && !isFullAdmin) {
+                initialRole = savedRole === "ADMIN" ? "ADMIN" : "EMPLOYEE";
+              } else if (isFullAdmin) {
+                initialRole = savedRole === "EMPLOYEE" ? "EMPLOYEE" : "ADMIN";
+              } else {
+                initialRole = "EMPLOYEE";
+              }
+
+              setRole(initialRole);
+              localStorage.setItem("digitech_erp_role", initialRole);
               localStorage.setItem("digitech_erp_user_id", resData.user.id);
 
-              // Refresh list so newly verified employee appears
+              // Refresh employee directory in background
               refreshUsers();
             } else {
               // Access denied (user email not registered by admin)
@@ -96,14 +126,18 @@ export function AuthProvider({ children }) {
     }
   }, [isClerkLoaded, isClerkSignedIn, clerkUser?.id]);
 
-  const switchRole = (newRole) => {
-    // Only real ADMIN can switch to ADMIN view
-    const isRealAdmin =
-      currentUser?.role === "ADMIN" ||
-      currentUser?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+  const permissions = useMemo(
+    () => computeUserPermissions(currentUser, departments),
+    [currentUser, departments]
+  );
 
-    if (newRole === "ADMIN" && !isRealAdmin) {
-      alert("Access Denied: Only administrators can access Admin view.");
+  const isRealAdmin = permissions.isFullAdmin;
+  const hasManagerAccess = !isRealAdmin && permissions.hasAnyDelegatedAccess;
+  const hasAdminAccess = isRealAdmin || hasManagerAccess;
+
+  const switchRole = (newRole) => {
+    if (newRole === "ADMIN" && !hasAdminAccess) {
+      alert("Access Denied: Only administrators or authorized department managers can access this view.");
       return;
     }
 
@@ -128,20 +162,24 @@ export function AuthProvider({ children }) {
     );
   };
 
-  const isRealAdmin =
-    currentUser?.role === "ADMIN" ||
-    currentUser?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
-
   return (
     <AuthContext.Provider
       value={{
         currentUser,
         setCurrentUser,
         employees,
+        departments,
         refreshUsers,
+        refreshDepartments,
         role,
-        isAdmin: isRealAdmin && role === "ADMIN",
+        isAdmin: hasAdminAccess && role === "ADMIN",
         isRealAdmin,
+        hasManagerAccess,
+        hasAdminAccess,
+        permissions,
+        can: permissions.can,
+        canAccessRoute: permissions.canAccessRoute,
+        canAccessEmployee: permissions.canAccessEmployee,
         isAuthorized,
         authError,
         switchRole,

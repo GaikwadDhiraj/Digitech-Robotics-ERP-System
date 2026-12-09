@@ -21,11 +21,11 @@ import {
 
 export default function Sidebar({ isMobileOpen = false, onCloseMobile }) {
   const pathname = usePathname();
-  const { role, isAdmin } = useAuth();
+  const { isAdmin, isRealAdmin, canAccessRoute } = useAuth();
 
   const adminNav = [
     {
-      title: "Admin Dashboard",
+      title: isRealAdmin ? "Admin Dashboard" : "Manager Dashboard",
       href: "/admin",
       icon: LayoutDashboard,
       badge: "Overview",
@@ -77,7 +77,8 @@ export default function Sidebar({ isMobileOpen = false, onCloseMobile }) {
     },
   ];
 
-  const navItems = isAdmin ? adminNav : employeeNav;
+  const permittedAdminNav = adminNav.filter((item) => canAccessRoute(item.href));
+  const navItems = isAdmin ? permittedAdminNav : employeeNav;
 
   const content = (
     <div className="flex flex-col h-full bg-slate-950 text-slate-300 w-64 md:w-64 border-r border-slate-900 overflow-y-auto">
@@ -111,10 +112,14 @@ export default function Sidebar({ isMobileOpen = false, onCloseMobile }) {
           </div>
           <div>
             <div className="text-xs font-bold uppercase tracking-wider text-white">
-              {isAdmin ? "Admin Console" : "Employee Portal"}
+              {isAdmin ? (isRealAdmin ? "Admin Console" : "Manager Console") : "Employee Portal"}
             </div>
             <div className="text-[11px] text-slate-400">
-              {isAdmin ? "Full Workforce Oversight" : "Staff Self-Service"}
+              {isAdmin
+                ? isRealAdmin
+                  ? "Full Workforce Oversight"
+                  : "Department Delegated Access"
+                : "Staff Self-Service"}
             </div>
           </div>
         </div>

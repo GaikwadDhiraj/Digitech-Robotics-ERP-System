@@ -42,7 +42,10 @@ import {
 } from "lucide-react";
 
 export default function AdminLeaveSanctionsPage() {
-  const { currentUser } = useAuth();
+  const { currentUser, employees, can, canAccessEmployee } = useAuth();
+  const canViewLeavesTab = can("leaves_view") || can("leaves_approve");
+  const canApproveLeaves = can("leaves_approve");
+  const canManagePolicies = can("policies_manage");
   const [activeTab, setActiveTab] = useState("requests"); // "requests" | "compoff" | "policies" | "calendar"
   const [leaves, setLeaves] = useState([]);
   const [policies, setPolicies] = useState([]);
@@ -475,20 +478,37 @@ export default function AdminLeaveSanctionsPage() {
     setCompOffNotes(claim.actionNotes || "");
   };
 
+  useEffect(() => {
+    if (!canViewLeavesTab && canManagePolicies && (activeTab === "requests" || activeTab === "compoff")) {
+      setActiveTab("policies");
+    }
+  }, [canViewLeavesTab, canManagePolicies]);
+
+  // Scope requests to accessible employees/department
+  const scopedLeaves = leaves.filter((leave) => {
+    const emp = leave.user || employees.find((e) => e.id === leave.userId);
+    return canAccessEmployee(emp);
+  });
+
+  const scopedCompOffs = compOffs.filter((claim) => {
+    const emp = claim.user || employees.find((e) => e.id === claim.userId);
+    return canAccessEmployee(emp);
+  });
+
   // Stats calculation - Leave Requests
-  const totalRequests = leaves.length;
-  const pendingRequests = leaves.filter((l) => l.status === "PENDING").length;
-  const approvedRequests = leaves.filter((l) => l.status === "APPROVED").length;
-  const rejectedRequests = leaves.filter((l) => l.status === "REJECTED").length;
+  const totalRequests = scopedLeaves.length;
+  const pendingRequests = scopedLeaves.filter((l) => l.status === "PENDING").length;
+  const approvedRequests = scopedLeaves.filter((l) => l.status === "APPROVED").length;
+  const rejectedRequests = scopedLeaves.filter((l) => l.status === "REJECTED").length;
 
   // Stats calculation - Comp Off Claims
-  const totalCompOffs = compOffs.length;
-  const pendingCompOffs = compOffs.filter((c) => c.status === "PENDING").length;
-  const approvedCompOffs = compOffs.filter((c) => c.status === "APPROVED").length;
-  const rejectedCompOffs = compOffs.filter((c) => c.status === "REJECTED").length;
+  const totalCompOffs = scopedCompOffs.length;
+  const pendingCompOffs = scopedCompOffs.filter((c) => c.status === "PENDING").length;
+  const approvedCompOffs = scopedCompOffs.filter((c) => c.status === "APPROVED").length;
+  const rejectedCompOffs = scopedCompOffs.filter((c) => c.status === "REJECTED").length;
 
   // Filter leaves
-  const filteredLeaves = leaves.filter((leave) => {
+  const filteredLeaves = scopedLeaves.filter((leave) => {
     const matchesStatus = statusFilter === "ALL" || leave.status === statusFilter;
     const matchesSearch =
       leave.user?.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -500,7 +520,7 @@ export default function AdminLeaveSanctionsPage() {
   });
 
   // Filter comp offs
-  const filteredCompOffs = compOffs.filter((c) => {
+  const filteredCompOffs = scopedCompOffs.filter((c) => {
     const matchesStatus = compOffStatusFilter === "ALL" || c.status === compOffStatusFilter;
     const matchesSearch =
       c.user?.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -548,13 +568,15 @@ export default function AdminLeaveSanctionsPage() {
           </div>
 
           <div className="flex items-center gap-3">
-            <button
-              onClick={openAddPolicyModal}
-              className="flex items-center gap-2 px-3.5 py-2 bg-linear-to-r from-rose-800 to-rose-900 hover:from-rose-700 hover:to-rose-800 text-white font-bold text-xs rounded-xl shadow-md shadow-rose-950/20 transition cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              Add Leave Type Policy
-            </button>
+            {canManagePolicies && (
+              <button
+                onClick={openAddPolicyModal}
+                className="flex items-center gap-2 px-3.5 py-2 bg-linear-to-r from-rose-800 to-rose-900 hover:from-rose-700 hover:to-rose-800 text-white font-bold text-xs rounded-xl shadow-md shadow-rose-950/20 transition cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Add Leave Type Policy
+              </button>
+            )}
             <button
               onClick={loadData}
               className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:border-slate-300 rounded-xl transition shadow-2xs"
@@ -590,57 +612,65 @@ export default function AdminLeaveSanctionsPage() {
 
         {/* Top View Selector Tabs: Leave Requests vs Comp Off Claims vs Annual Policies */}
         <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto">
-          <button
-            onClick={() => setActiveTab("requests")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
-              activeTab === "requests"
-                ? "bg-rose-900 text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-            }`}
-          >
-            <CalendarCheck className="w-4 h-4" />
-            <span>Leave Requests ({pendingRequests} Pending)</span>
-          </button>
+          {canViewLeavesTab && (
+            <>
+              <button
+                onClick={() => setActiveTab("requests")}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                  activeTab === "requests"
+                    ? "bg-rose-900 text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                }`}
+              >
+                <CalendarCheck className="w-4 h-4" />
+                <span>Leave Requests ({pendingRequests} Pending)</span>
+              </button>
 
-          <button
-            onClick={() => setActiveTab("compoff")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
-              activeTab === "compoff"
-                ? "bg-rose-900 text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-            }`}
-          >
-            <Award className="w-4 h-4" />
-            <span>Comp Off Claims ({pendingCompOffs} Pending)</span>
-          </button>
+              <button
+                onClick={() => setActiveTab("compoff")}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                  activeTab === "compoff"
+                    ? "bg-rose-900 text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                }`}
+              >
+                <Award className="w-4 h-4" />
+                <span>Comp Off Claims ({pendingCompOffs} Pending)</span>
+              </button>
+            </>
+          )}
 
-          <button
-            onClick={() => setActiveTab("policies")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
-              activeTab === "policies"
-                ? "bg-rose-900 text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-            }`}
-          >
-            <Layers className="w-4 h-4" />
-            <span>Annual Leave Policies (1 Jan - 31 Dec)</span>
-          </button>
+          {canManagePolicies && (
+            <>
+              <button
+                onClick={() => setActiveTab("policies")}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                  activeTab === "policies"
+                    ? "bg-rose-900 text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                }`}
+              >
+                <Layers className="w-4 h-4" />
+                <span>Annual Leave Policies (1 Jan - 31 Dec)</span>
+              </button>
 
-          <button
-            onClick={() => setActiveTab("calendar")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
-              activeTab === "calendar"
-                ? "bg-rose-900 text-white shadow-xs"
-                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-            }`}
-          >
-            <CalendarDays className="w-4 h-4" />
-            <span>Manage Monthly Calendar & Roster</span>
-          </button>
+              <button
+                onClick={() => setActiveTab("calendar")}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                  activeTab === "calendar"
+                    ? "bg-rose-900 text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                }`}
+              >
+                <CalendarDays className="w-4 h-4" />
+                <span>Manage Monthly Calendar & Roster</span>
+              </button>
+            </>
+          )}
         </div>
 
         {/* VIEW 1: LEAVE REQUESTS */}
-        {activeTab === "requests" && (
+        {activeTab === "requests" && canViewLeavesTab && (
           <div className="space-y-6 animate-in fade-in">
             {/* Stats Row */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -915,7 +945,7 @@ export default function AdminLeaveSanctionsPage() {
                             </div>
 
                             {/* Sanction Trigger */}
-                            {isPending ? (
+                            {canApproveLeaves && (isPending ? (
                               <button
                                 onClick={() => openSanctionModal(leave)}
                                 className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-xl shadow-xs transition cursor-pointer"
@@ -929,7 +959,7 @@ export default function AdminLeaveSanctionsPage() {
                               >
                                 Update Decision
                               </button>
-                            )}
+                            ))}
                           </div>
                         </div>
                       </div>
@@ -950,7 +980,7 @@ export default function AdminLeaveSanctionsPage() {
         )}
 
         {/* VIEW 2: COMP OFF CLAIMS & SANCTIONING */}
-        {activeTab === "compoff" && (
+        {activeTab === "compoff" && canViewLeavesTab && (
           <div className="space-y-6 animate-in fade-in">
             {/* Comp Off Stats Row */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -1179,24 +1209,26 @@ export default function AdminLeaveSanctionsPage() {
                               )}
                             </div>
 
-                            <div className="flex items-center gap-2">
-                              {claim.status === "PENDING" ? (
-                                <button
-                                  onClick={() => openCompOffSanctionModal(claim)}
-                                  className="px-4 py-2 bg-linear-to-r from-rose-800 to-rose-900 hover:from-rose-700 hover:to-rose-800 text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
-                                >
-                                  <ShieldCheck className="w-4 h-4" />
-                                  Sanction Claim
-                                </button>
-                              ) : (
-                                <button
-                                  onClick={() => openCompOffSanctionModal(claim)}
-                                  className="text-xs font-semibold text-slate-500 hover:text-slate-800 underline decoration-slate-300 cursor-pointer"
-                                >
-                                  Update Decision
-                                </button>
-                              )}
-                            </div>
+                            {canApproveLeaves && (
+                              <div className="flex items-center gap-2">
+                                {claim.status === "PENDING" ? (
+                                  <button
+                                    onClick={() => openCompOffSanctionModal(claim)}
+                                    className="px-4 py-2 bg-linear-to-r from-rose-800 to-rose-900 hover:from-rose-700 hover:to-rose-800 text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
+                                  >
+                                    <ShieldCheck className="w-4 h-4" />
+                                    Sanction Claim
+                                  </button>
+                                ) : (
+                                  <button
+                                    onClick={() => openCompOffSanctionModal(claim)}
+                                    className="text-xs font-semibold text-slate-500 hover:text-slate-800 underline decoration-slate-300 cursor-pointer"
+                                  >
+                                    Update Decision
+                                  </button>
+                                )}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -1217,7 +1249,7 @@ export default function AdminLeaveSanctionsPage() {
         )}
 
         {/* VIEW 3: ANNUAL LEAVE POLICIES (1 Jan - 31 Dec) */}
-        {activeTab === "policies" && (
+        {activeTab === "policies" && canManagePolicies && (
           <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-6 animate-in fade-in">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-100 gap-3">
               <div>
@@ -1309,7 +1341,7 @@ export default function AdminLeaveSanctionsPage() {
         )}
 
         {/* VIEW 4: MANAGE MONTHLY CALENDAR & WORK ROSTER */}
-        {activeTab === "calendar" && (
+        {activeTab === "calendar" && canManagePolicies && (
           <div className="space-y-6 animate-in fade-in">
             {/* CARD 1: Organization Weekly Off Rule Configuration */}
             <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-4">

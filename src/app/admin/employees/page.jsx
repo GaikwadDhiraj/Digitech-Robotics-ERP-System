@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import DashboardShell from "@/components/DashboardShell";
 import Pagination from "@/components/Pagination";
 import MonthlyAttendanceCalendar from "@/components/MonthlyAttendanceCalendar";
+import AttendanceCsvExportModal from "@/components/AttendanceCsvExportModal";
 import { useAuth } from "@/context/AuthContext";
 import {
   User,
@@ -44,7 +45,8 @@ import {
 } from "lucide-react";
 
 export default function AdminEmployeesPage() {
-  const { employees, refreshUsers } = useAuth();
+  const { employees, refreshUsers, isRealAdmin, can, canAccessEmployee } = useAuth();
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [employeeList, setEmployeeList] = useState([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedDept, setSelectedDept] = useState("ALL");
@@ -97,8 +99,8 @@ export default function AdminEmployeesPage() {
   const [departmentsList, setDepartmentsList] = useState([]);
 
   useEffect(() => {
-    setEmployeeList(employees);
-  }, [employees]);
+    setEmployeeList((employees || []).filter((e) => canAccessEmployee(e)));
+  }, [employees, canAccessEmployee]);
 
   useEffect(() => {
     fetch("/api/departments")
@@ -281,6 +283,7 @@ export default function AdminEmployeesPage() {
 
   // Toggle Activate / Deactivate Employee
   const handleToggleStatus = async (emp) => {
+    if (!can("employees_edit")) return;
     try {
       const res = await fetch(`/api/employees/${emp.id}/toggle-status`, { method: "POST" });
       const result = await res.json();
@@ -297,6 +300,7 @@ export default function AdminEmployeesPage() {
   };
 
   const handleDeleteEmployee = async (id, name) => {
+    if (!can("employees_delete")) return;
     if (!window.confirm(`Are you sure you want to permanently delete employee ${name}?`)) return;
     try {
       const res = await fetch(`/api/employees/${id}`, { method: "DELETE" });
@@ -361,24 +365,38 @@ export default function AdminEmployeesPage() {
           <div>
             <div className="flex items-center gap-2">
               <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-100 text-purple-700">
-                Admin Console
+                {isRealAdmin ? "Admin Console" : "Manager Console"}
               </span>
             </div>
             <h1 className="text-2xl font-bold text-slate-900 tracking-tight mt-1">
               Employee Management
             </h1>
             <p className="text-sm text-slate-500">
-              Add employees, assign designation & CTC, activate/deactivate accounts, and inspect full profiles & leave histories.
+              Add employees, assign designation & CTC, activate/deactivate accounts, export monthly attendance CSVs, and inspect full profiles &amp; calendars.
             </p>
           </div>
 
-          <button
-            onClick={openAddModal}
-            className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-xl shadow-xs shadow-indigo-300 transition-all self-start sm:self-auto cursor-pointer"
-          >
-            <UserPlus className="w-4 h-4" />
-            Add New Employee
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+            {can("attendance_export") && (
+              <button
+                type="button"
+                onClick={() => setIsExportModalOpen(true)}
+                className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl shadow-xs shadow-emerald-300 transition-all cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                Export Attendance CSV
+              </button>
+            )}
+            {can("employees_create") && (
+              <button
+                onClick={openAddModal}
+                className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-xl shadow-xs shadow-indigo-300 transition-all cursor-pointer"
+              >
+                <UserPlus className="w-4 h-4" />
+                Add New Employee
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Notifications */}
@@ -553,65 +571,86 @@ export default function AdminEmployeesPage() {
 
                         {/* Status & Activation Toggle */}
                         <td className="py-4 px-4">
-                          <button
-                            onClick={() => handleToggleStatus(emp)}
-                            title={isActive ? "Click to Deactivate profile" : "Click to Activate profile"}
-                            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold transition cursor-pointer ${
-                              isActive
-                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
-                                : "bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100"
-                            }`}
-                          >
-                            {isActive ? <UserCheck className="w-3.5 h-3.5" /> : <UserX className="w-3.5 h-3.5" />}
-                            <span>{isActive ? "Active" : "Inactive"}</span>
-                          </button>
+                          {can("employees_edit") ? (
+                            <button
+                              onClick={() => handleToggleStatus(emp)}
+                              title={isActive ? "Click to Deactivate profile" : "Click to Activate profile"}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold transition cursor-pointer ${
+                                isActive
+                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
+                                  : "bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100"
+                              }`}
+                            >
+                              {isActive ? <UserCheck className="w-3.5 h-3.5" /> : <UserX className="w-3.5 h-3.5" />}
+                              <span>{isActive ? "Active" : "Inactive"}</span>
+                            </button>
+                          ) : (
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
+                                isActive
+                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                  : "bg-rose-50 text-rose-700 border border-rose-200"
+                              }`}
+                            >
+                              {isActive ? <UserCheck className="w-3.5 h-3.5" /> : <UserX className="w-3.5 h-3.5" />}
+                              <span>{isActive ? "Active" : "Inactive"}</span>
+                            </span>
+                          )}
                         </td>
 
                         {/* Actions */}
                         <td className="py-4 px-6 text-right">
                           <div className="flex items-center justify-end gap-1.5">
                             {/* View Full Profile */}
-                            <button
-                              onClick={() => setViewingProfile(emp)}
-                              title="View Full Profile Details"
-                              className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
+                            {can("employees_view") && (
+                              <button
+                                onClick={() => setViewingProfile(emp)}
+                                title="View Full Profile Details"
+                                className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
+                            )}
 
                             {/* View Employee Monthly Calendar */}
-                            <button
-                              onClick={() => setViewingCalendarEmployee(emp)}
-                              title="View Monthly Attendance Calendar"
-                              className="p-1.5 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition cursor-pointer"
-                            >
-                              <Calendar className="w-4 h-4" />
-                            </button>
+                            {can("calendar_view") && (
+                              <button
+                                onClick={() => setViewingCalendarEmployee(emp)}
+                                title="View Monthly Attendance Calendar"
+                                className="p-1.5 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition cursor-pointer"
+                              >
+                                <Calendar className="w-4 h-4" />
+                              </button>
+                            )}
 
                             {/* View Leave History */}
-                            <button
-                              onClick={() => openLeaveHistoryModal(emp)}
-                              title="View Employee Leave History"
-                              className="p-1.5 text-slate-500 hover:text-purple-600 hover:bg-purple-50 rounded-lg transition cursor-pointer"
-                            >
-                              <CalendarDays className="w-4 h-4" />
-                            </button>
+                            {(can("leaves_view") || can("leaves_approve")) && (
+                              <button
+                                onClick={() => openLeaveHistoryModal(emp)}
+                                title="View Employee Leave History"
+                                className="p-1.5 text-slate-500 hover:text-purple-600 hover:bg-purple-50 rounded-lg transition cursor-pointer"
+                              >
+                                <CalendarDays className="w-4 h-4" />
+                              </button>
+                            )}
 
                             {/* Edit Employee & Designation */}
-                            <button
-                              onClick={() => openEditModal(emp)}
-                              title="Edit Designation & Info"
-                              className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition"
-                            >
-                              <Edit2 className="w-4 h-4" />
-                            </button>
+                            {can("employees_edit") && (
+                              <button
+                                onClick={() => openEditModal(emp)}
+                                title="Edit Designation & Info"
+                                className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
+                              >
+                                <Edit2 className="w-4 h-4" />
+                              </button>
+                            )}
 
                             {/* Delete Employee / Admin (Protect Super Admin) */}
-                            {emp.email?.toLowerCase() !== "dvgaikwad333@gmail.com" && (
+                            {can("employees_delete") && emp.email?.toLowerCase() !== "dvgaikwad333@gmail.com" && (
                               <button
                                 onClick={() => handleDeleteEmployee(emp.id, emp.name)}
                                 title={emp.role === "ADMIN" ? "Delete Admin Account" : "Delete Employee"}
-                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
                               >
                                 <Trash2 className="w-4 h-4" />
                               </button>
@@ -1184,18 +1223,20 @@ export default function AdminEmployeesPage() {
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target = viewingProfile;
-                      setViewingProfile(null);
-                      setViewingCalendarEmployee(target);
-                    }}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold transition cursor-pointer"
-                  >
-                    <Calendar className="w-3.5 h-3.5" />
-                    <span>Monthly Calendar</span>
-                  </button>
+                  {can("calendar_view") && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = viewingProfile;
+                        setViewingProfile(null);
+                        setViewingCalendarEmployee(target);
+                      }}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold transition cursor-pointer"
+                    >
+                      <Calendar className="w-3.5 h-3.5" />
+                      <span>Monthly Calendar</span>
+                    </button>
+                  )}
                   <button
                     onClick={() => setViewingProfile(null)}
                     className="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition cursor-pointer"
@@ -1590,6 +1631,14 @@ export default function AdminEmployeesPage() {
             </div>
           </div>
         )}
+
+        {/* MODAL 5: Export Monthly Attendance CSV */}
+        <AttendanceCsvExportModal
+          isOpen={isExportModalOpen}
+          onClose={() => setIsExportModalOpen(false)}
+          employees={employeeList}
+          departments={departmentsList}
+        />
       </div>
     </DashboardShell>
   );

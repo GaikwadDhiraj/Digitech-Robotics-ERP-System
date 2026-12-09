@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 
 export default function AdminDashboardPage() {
-  const { employees, currentUser } = useAuth();
+  const { employees, departments, currentUser, isRealAdmin, can, canAccessEmployee } = useAuth();
   const [leaves, setLeaves] = useState([]);
   const [loadingLeaves, setLoadingLeaves] = useState(true);
   const [quickActionLoading, setQuickActionLoading] = useState(null);
@@ -69,9 +69,22 @@ export default function AdminDashboardPage() {
     }
   };
 
-  const pendingLeaves = leaves.filter((l) => l.status === "PENDING");
-  const approvedLeaves = leaves.filter((l) => l.status === "APPROVED");
-  const totalEmployees = employees.length;
+  const scopedEmployees = employees.filter((e) => canAccessEmployee(e));
+  const scopedLeaves = leaves.filter((l) => {
+    const emp = l.user || employees.find((e) => e.id === l.userId);
+    return canAccessEmployee(emp);
+  });
+  const pendingLeaves = scopedLeaves.filter((l) => l.status === "PENDING");
+  const approvedLeaves = scopedLeaves.filter((l) => l.status === "APPROVED");
+  const totalEmployees = scopedEmployees.length;
+  const canManageEmployees =
+    can("employees_view") ||
+    can("employees_create") ||
+    can("employees_edit") ||
+    can("calendar_view") ||
+    can("attendance_export");
+  const canViewLeaves = can("leaves_view") || can("leaves_approve");
+  const canApproveLeaves = can("leaves_approve");
 
   return (
     <DashboardShell>
@@ -82,31 +95,37 @@ export default function AdminDashboardPage() {
             <div className="space-y-2">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur-md text-xs font-semibold text-purple-200">
                 <Shield className="w-3.5 h-3.5 text-purple-300" />
-                Administrative Command Center
+                {isRealAdmin ? "Administrative Command Center" : "Department Manager Console"}
               </div>
               <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-                Admin Dashboard Overview
+                {isRealAdmin ? "Admin Dashboard Overview" : "Manager Dashboard Overview"}
               </h1>
               <p className="text-purple-100 text-xs sm:text-sm max-w-xl">
-                Manage your workforce directory, designate employee positions, and sanction or reject leave requests in real time.
+                {isRealAdmin
+                  ? "Manage your workforce directory, designate employee positions, and sanction or reject leave requests in real time."
+                  : "View and manage authorized workforce data, monthly attendance calendars, and leave approvals assigned to your department."}
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              <Link
-                href="/admin/employees"
-                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-purple-900 font-bold text-xs shadow-md hover:bg-purple-50 transition"
-              >
-                <UserPlus className="w-4 h-4" />
-                Manage Employees
-              </Link>
-              <Link
-                href="/admin/leaves"
-                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-purple-700/60 hover:bg-purple-700 text-white font-medium text-xs border border-purple-500/30 transition"
-              >
-                <CalendarCheck className="w-4 h-4" />
-                Leave Sanctions ({pendingLeaves.length})
-              </Link>
+              {canManageEmployees && (
+                <Link
+                  href="/admin/employees"
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-purple-900 font-bold text-xs shadow-md hover:bg-purple-50 transition"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  Manage Employees
+                </Link>
+              )}
+              {canViewLeaves && (
+                <Link
+                  href="/admin/leaves"
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-purple-700/60 hover:bg-purple-700 text-white font-medium text-xs border border-purple-500/30 transition"
+                >
+                  <CalendarCheck className="w-4 h-4" />
+                  Leave Sanctions ({pendingLeaves.length})
+                </Link>
+              )}
             </div>
           </div>
         </div>
@@ -157,8 +176,8 @@ export default function AdminDashboardPage() {
               <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
                 Departments
               </span>
-              <div className="text-2xl font-bold text-slate-900 mt-1">6</div>
-              <p className="text-[11px] text-slate-500 mt-0.5">Engineering, Design, HR...</p>
+              <div className="text-2xl font-bold text-slate-900 mt-1">{departments?.length || 0}</div>
+              <p className="text-[11px] text-slate-500 mt-0.5">Active organizational wings</p>
             </div>
             <div className="w-12 h-12 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
               <Building className="w-6 h-6" />
@@ -167,6 +186,7 @@ export default function AdminDashboardPage() {
         </div>
 
         {/* Action Center: Pending Leave Sanctions */}
+        {canViewLeaves && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
           <div className="p-6 border-b border-slate-100 flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -229,31 +249,35 @@ export default function AdminDashboardPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 self-end md:self-auto shrink-0">
-                    <button
-                      onClick={() => handleQuickSanction(leave.id, "REJECTED")}
-                      disabled={quickActionLoading === leave.id}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-xs transition cursor-pointer disabled:opacity-50"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                      Reject
-                    </button>
-                    <button
-                      onClick={() => handleQuickSanction(leave.id, "APPROVED")}
-                      disabled={quickActionLoading === leave.id}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs shadow-xs transition cursor-pointer disabled:opacity-50"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      Approve
-                    </button>
-                  </div>
+                  {canApproveLeaves && (
+                    <div className="flex items-center gap-2 self-end md:self-auto shrink-0">
+                      <button
+                        onClick={() => handleQuickSanction(leave.id, "REJECTED")}
+                        disabled={quickActionLoading === leave.id}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-xs transition cursor-pointer disabled:opacity-50"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        Reject
+                      </button>
+                      <button
+                        onClick={() => handleQuickSanction(leave.id, "APPROVED")}
+                        disabled={quickActionLoading === leave.id}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs shadow-xs transition cursor-pointer disabled:opacity-50"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        Approve
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
           )}
         </div>
+        )}
 
         {/* Recent Employees Table Preview */}
+        {canManageEmployees && (
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
           <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-4">
             <div>
@@ -270,7 +294,7 @@ export default function AdminDashboardPage() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {employees.slice(0, 3).map((emp) => (
+            {scopedEmployees.slice(0, 3).map((emp) => (
               <div key={emp.id} className="p-4 rounded-xl border border-slate-100 bg-slate-50/50 flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl overflow-hidden bg-white ring-1 ring-slate-200 shrink-0">
                   {emp.avatarUrl ? (
@@ -290,6 +314,7 @@ export default function AdminDashboardPage() {
             ))}
           </div>
         </div>
+        )}
       </div>
     </DashboardShell>
   );

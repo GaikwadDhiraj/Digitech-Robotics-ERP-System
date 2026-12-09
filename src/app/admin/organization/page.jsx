@@ -1,5 +1,9 @@
 "use client";
 
+import DepartmentPermissionsModal from "@/components/DepartmentPermissionsModal";
+import { countEnabledPermissions, normalizeDeptPermissions } from "@/lib/permissions";
+import { KeyRound } from "lucide-react";
+
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import DashboardShell from "@/components/DashboardShell";
@@ -27,7 +31,7 @@ import {
 } from "lucide-react";
 
 export default function AdminOrganizationPage() {
-  const { employees } = useAuth();
+  const { employees, isRealAdmin, can, refreshDepartments } = useAuth();
   const [departments, setDepartments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
@@ -44,6 +48,7 @@ export default function AdminOrganizationPage() {
   const [notification, setNotification] = useState({ type: "", message: "" });
 
   // Form State
+  const [permissionsDept, setPermissionsDept] = useState(null);
   const [formData, setFormData] = useState({
     name: "",
     code: "",
@@ -123,6 +128,7 @@ export default function AdminOrganizationPage() {
         });
         setIsModalOpen(false);
         fetchDepartments();
+        refreshDepartments?.();
       } else {
         setNotification({ type: "error", message: result.error || "Failed to save department." });
       }
@@ -148,6 +154,7 @@ export default function AdminOrganizationPage() {
         });
         setDeleteConfirmDept(null);
         fetchDepartments();
+        refreshDepartments?.();
       } else {
         setNotification({ type: "error", message: result.error || "Failed to delete department." });
       }
@@ -217,13 +224,15 @@ export default function AdminOrganizationPage() {
             </p>
           </div>
 
-          <button
-            onClick={openAddModal}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-linear-to-r from-rose-800 to-rose-700 hover:from-rose-900 hover:to-rose-800 text-white font-bold text-xs shadow-md shadow-rose-950/20 transition cursor-pointer self-start sm:self-auto"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Create Department</span>
-          </button>
+          {can("org_manage") && (
+            <button
+              onClick={openAddModal}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-linear-to-r from-rose-800 to-rose-700 hover:from-rose-900 hover:to-rose-800 text-white font-bold text-xs shadow-md shadow-rose-950/20 transition cursor-pointer self-start sm:self-auto"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Create Department</span>
+            </button>
+          )}
         </div>
 
         {/* Notification Banner */}
@@ -373,27 +382,58 @@ export default function AdminOrganizationPage() {
 
                       {/* Action Buttons */}
                       <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          onClick={() => openEditModal(dept)}
-                          title="Edit Department"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer"
-                        >
-                          <Edit2 className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => setDeleteConfirmDept(dept)}
-                          title="Delete Department"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {isRealAdmin && (
+                          <button
+                            onClick={() => setPermissionsDept(dept)}
+                            title="Configure Department Access & Permissions"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition cursor-pointer mr-1"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            <span>Access</span>
+                          </button>
+                        )}
+                        {can("org_manage") && (
+                          <>
+                            <button
+                              onClick={() => openEditModal(dept)}
+                              title="Edit Department"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer"
+                            >
+                              <Edit2 className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={() => setDeleteConfirmDept(dept)}
+                              title="Delete Department"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
 
                     {/* Description */}
-                    <p className="text-xs text-slate-500 line-clamp-2 mb-4 leading-relaxed">
+                    <p className="text-xs text-slate-500 line-clamp-2 mb-3 leading-relaxed">
                       {dept.description || "No description provided for this department."}
                     </p>
+
+                    {/* Active Delegated Permissions Pill */}
+                    {countEnabledPermissions(dept.permissions) > 0 && (() => {
+                      const cfg = normalizeDeptPermissions(dept.permissions);
+                      const count = countEnabledPermissions(dept.permissions);
+                      return (
+                        <div className="mb-3 flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            <KeyRound className="w-2.5 h-2.5" />
+                            {count} {count === 1 ? "Permission" : "Permissions"} Active
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600">
+                            {cfg.scope === "ALL_DEPARTMENTS" ? "All Depts" : "Dept Only"}
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Footer details */}
@@ -739,6 +779,24 @@ export default function AdminOrganizationPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* DEPARTMENT ACCESS PERMISSIONS MODAL */}
+      {permissionsDept && (
+        <DepartmentPermissionsModal
+          department={permissionsDept}
+          employees={employees || []}
+          onClose={() => setPermissionsDept(null)}
+          onSaved={(updatedDept) => {
+            setNotification({
+              type: "success",
+              message: `Access permissions updated for "${updatedDept.name}".`,
+            });
+            setPermissionsDept(null);
+            fetchDepartments();
+            refreshDepartments?.();
+          }}
+        />
       )}
     </DashboardShell>
   );
