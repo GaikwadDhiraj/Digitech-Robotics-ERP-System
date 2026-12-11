@@ -111,16 +111,27 @@ export default function EmployeeProfilePage() {
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
+  const MAX_DOCUMENT_SIZE_BYTES = 512 * 1024; // 512 KB max per uploaded document
+
   // Generic File Upload Handler converting to Base64
   const handleFileUpload = (e, urlKey, nameKey) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (file.size > 5 * 1024 * 1024) {
-      setErrorMessage("File exceeds 5MB size limit. Please upload a smaller document.");
+    if (file.size > MAX_DOCUMENT_SIZE_BYTES) {
+      const fileSizeKb = (file.size / 1024).toFixed(0);
+      setSuccessMessage("");
+      setErrorMessage(
+        `Document "${file.name}" (${fileSizeKb} KB) exceeds the 512 KB maximum size limit. Please upload a smaller or compressed file (max 512 KB).`
+      );
+      e.target.value = "";
+      if (typeof window !== "undefined") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
       return;
     }
 
+    setErrorMessage("");
     const reader = new FileReader();
     reader.onload = () => {
       setFormData((prev) => ({
@@ -557,10 +568,15 @@ export default function EmployeeProfilePage() {
 
               {/* RESUME UPLOAD SECTION */}
               <div className="pt-4 border-t border-slate-100">
-                <label className="block text-xs font-bold text-slate-900 mb-2 flex items-center gap-2">
-                  <FileText className="w-4 h-4 text-rose-700" />
-                  <span>Resume / Curriculum Vitae (CV)</span>
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <label className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-rose-700" />
+                    <span>Resume / Curriculum Vitae (CV)</span>
+                  </label>
+                  <span className="text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
+                    Max 512 KB
+                  </span>
+                </div>
 
                 <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   {formData.resumeUrl ? (
@@ -579,7 +595,7 @@ export default function EmployeeProfilePage() {
                     </div>
                   ) : (
                     <div className="text-xs text-slate-500">
-                      No resume uploaded yet. Upload your latest updated resume (PDF, DOC, DOCX up to 5MB).
+                      No resume uploaded yet. Upload your latest updated resume (PDF, DOC, DOCX — Max 512 KB).
                     </div>
                   )}
 
@@ -681,7 +697,7 @@ export default function EmployeeProfilePage() {
                   {/* Aadhaar Document Upload */}
                   <div className="pt-2 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="text-xs text-slate-500 truncate">
-                      {formData.aadharDocName || "Upload front & back copy (PDF/Image)"}
+                      {formData.aadharDocName || "Upload front & back copy (PDF/Image • Max 512 KB)"}
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -751,7 +767,7 @@ export default function EmployeeProfilePage() {
                   {/* PAN Document Upload */}
                   <div className="pt-2 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="text-xs text-slate-500 truncate">
-                      {formData.panDocName || "Upload PAN card copy (PDF/Image)"}
+                      {formData.panDocName || "Upload PAN card copy (PDF/Image • Max 512 KB)"}
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -1008,10 +1024,15 @@ export default function EmployeeProfilePage() {
 
               {/* Bank Related Document Upload (Cancelled Cheque / Passbook) */}
               <div className="pt-4 border-t border-slate-100">
-                <label className="block text-xs font-bold text-slate-900 mb-2 flex items-center gap-2">
-                  <CreditCard className="w-4 h-4 text-rose-700" />
-                  <span>Bank Verification Document (Cancelled Cheque / Passbook / Statement)</span>
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <label className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                    <CreditCard className="w-4 h-4 text-rose-700" />
+                    <span>Bank Verification Document (Cancelled Cheque / Passbook / Statement)</span>
+                  </label>
+                  <span className="text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full shrink-0">
+                    Max 512 KB
+                  </span>
+                </div>
 
                 <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   {formData.bankDocUrl ? (
@@ -1030,7 +1051,7 @@ export default function EmployeeProfilePage() {
                     </div>
                   ) : (
                     <div className="text-xs text-slate-500">
-                      Upload a photo or scanned copy of your cancelled cheque or front page of passbook showing account number and IFSC code.
+                      Upload a photo or scanned copy of your cancelled cheque or front page of passbook showing account number and IFSC code (Max 512 KB).
                     </div>
                   )}
 
