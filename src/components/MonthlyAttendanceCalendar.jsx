@@ -17,6 +17,7 @@ import {
   CalendarDays,
   Plus,
   X,
+  XCircle,
   AlertCircle,
   LogIn,
   LogOut,
@@ -296,6 +297,7 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
 
       const leave = !isPreJoining
         ? leaves.find((l) => {
+            if (l.status === "REJECTED") return false;
             const start = l.startDate.split("T")[0];
             const end = l.endDate.split("T")[0];
             return dateString >= start && dateString <= end;
@@ -416,6 +418,7 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
     let remainingWorkingDays = 0;
     let elapsedWorkingDays = 0;
     let presentDays = 0;
+    let absentDays = 0;
     const typeWiseLeaves = {};
 
     activeServiceDays.forEach((d) => {
@@ -434,16 +437,19 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
       } else {
         if (isCurrentMonthSelected && d.isFuture) {
           remainingWorkingDays++;
-        } else {
+        } else if (d.attendance) {
           elapsedWorkingDays++;
           presentDays++;
+        } else {
+          elapsedWorkingDays++;
+          absentDays++;
         }
       }
     });
 
     const totalWorkingDays = elapsedWorkingDays + remainingWorkingDays;
     const denom = isCurrentMonthSelected ? elapsedWorkingDays : totalWorkingDays;
-    const presentPercentage = denom > 0 ? ((presentDays / denom) * 100).toFixed(1) : 0;
+    const presentPercentage = denom > 0 ? ((presentDays / denom) * 100).toFixed(1) : "0.0";
     const totalLeaves = leaveApprovedCount + leavePendingCount;
 
     return {
@@ -455,6 +461,7 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
       elapsedWorkingDays,
       remainingWorkingDays,
       presentDays,
+      absentDays,
       presentPercentage,
       leaveApprovedCount,
       leavePendingCount,
@@ -470,6 +477,7 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
   const circumference = 2 * Math.PI * 38;
   const totalDays = Math.max(1, analysis.totalDays);
   const presentStroke = (analysis.presentDays / totalDays) * circumference;
+  const absentStroke = (analysis.absentDays / totalDays) * circumference;
   const remainingWorkingDaysStroke = (analysis.remainingWorkingDays / totalDays) * circumference;
   const leaveApprovedStroke = (analysis.leaveApprovedCount / totalDays) * circumference;
   const leavePendingStroke = (analysis.leavePendingCount / totalDays) * circumference;
@@ -478,6 +486,8 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
 
   let currentOffset = 0;
   currentOffset += presentStroke;
+  const absentOffset = currentOffset;
+  currentOffset += absentStroke;
   const remainingWorkingDaysOffset = currentOffset;
   currentOffset += remainingWorkingDaysStroke;
   const leaveApprovedOffset = currentOffset;
@@ -638,6 +648,25 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                   onMouseEnter={() => setHoveredSegment("present")}
                   onMouseLeave={() => setHoveredSegment(null)}
                 />
+                {analysis.absentDays > 0 && (
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="38"
+                    fill="transparent"
+                    stroke="#ef4444"
+                    strokeWidth={hoveredSegment === "absent" ? "14" : "11"}
+                    strokeDasharray={`${absentStroke} ${circumference}`}
+                    strokeDashoffset={`-${absentOffset}`}
+                    className="cursor-pointer transition-all duration-300"
+                    style={{
+                      opacity: hoveredSegment && hoveredSegment !== "absent" ? 0.35 : 1,
+                      filter: hoveredSegment === "absent" ? "drop-shadow(0 0 6px rgba(239, 68, 68, 0.6))" : "none",
+                    }}
+                    onMouseEnter={() => setHoveredSegment("absent")}
+                    onMouseLeave={() => setHoveredSegment(null)}
+                  />
+                )}
                 {analysis.remainingWorkingDays > 0 && (
                   <circle
                     cx="50"
@@ -732,9 +761,16 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                   <>
                     <span className="text-3xl font-black text-emerald-600">{analysis.presentDays}</span>
                     <span className="text-[10px] font-black uppercase text-emerald-800 tracking-wider">
-                      {analysis.isCurrentMonthSelected ? "Present (Up to Today)" : "Present Days"}
+                      {analysis.isCurrentMonthSelected ? "Present (Biometric)" : "Present Days"}
                     </span>
                     <span className="text-[10px] text-emerald-600 font-bold">{analysis.presentPercentage}% rate</span>
+                  </>
+                )}
+                {hoveredSegment === "absent" && (
+                  <>
+                    <span className="text-3xl font-black text-red-600">{analysis.absentDays}</span>
+                    <span className="text-[10px] font-black uppercase text-red-800 tracking-wider">Absent Days</span>
+                    <span className="text-[10px] text-red-600 font-bold">No eSSL Check-In</span>
                   </>
                 )}
                 {hoveredSegment === "remaining" && (
@@ -822,6 +858,29 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                   {analysis.isCurrentMonthSelected
                     ? `${analysis.presentPercentage}% rate on ${analysis.elapsedWorkingDays} duty days so far`
                     : `${analysis.presentPercentage}% working efficiency`}
+                </div>
+              </div>
+            </div>
+
+            <div
+              onMouseEnter={() => setHoveredSegment("absent")}
+              onMouseLeave={() => setHoveredSegment(null)}
+              className={`p-4 rounded-2xl border transition-all duration-200 cursor-pointer ${
+                hoveredSegment === "absent"
+                  ? "bg-red-50 border-red-400 ring-2 ring-red-500/30 scale-102 shadow-md"
+                  : "bg-red-50/50 border-red-100 hover:border-red-300"
+              }`}
+            >
+              <div className="flex items-center justify-between text-red-800">
+                <span className="text-xs font-bold uppercase tracking-wider">Absent Days</span>
+                <div className="w-7 h-7 rounded-lg bg-red-500 text-white flex items-center justify-center shadow-xs">
+                  <XCircle className="w-4 h-4" />
+                </div>
+              </div>
+              <div className="mt-3">
+                <div className="text-2xl font-black text-red-950">{analysis.absentDays} Days</div>
+                <div className="text-[11px] text-red-700 font-semibold mt-0.5">
+                  No eSSL check-in recorded
                 </div>
               </div>
             </div>
@@ -964,20 +1023,24 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
               </div>
             </div>
 
-            <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/60 flex flex-col justify-between">
-              <div className="flex items-center justify-between text-slate-700">
-                <span className="text-xs font-bold uppercase tracking-wider">Total Working</span>
-                <div className="w-7 h-7 rounded-lg bg-slate-700 text-white flex items-center justify-center shadow-xs">
+            <div className="col-span-2 sm:col-span-3 p-4 rounded-2xl border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 rounded-lg bg-slate-700 text-white flex items-center justify-center shadow-xs shrink-0">
                   <Briefcase className="w-4 h-4" />
                 </div>
-              </div>
-              <div className="mt-3">
-                <div className="text-2xl font-black text-slate-900">{analysis.totalWorkingDays} Days</div>
-                <div className="text-[11px] text-slate-500 font-semibold mt-0.5">
-                  {analysis.isCurrentMonthSelected
-                    ? `${analysis.elapsedWorkingDays} completed • ${analysis.remainingWorkingDays} remaining`
-                    : "Excluding weekends & holidays"}
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Total Working Days ({MONTHS[selectedMonth].label})
+                  </span>
+                  <div className="text-[11px] text-slate-500 font-semibold">
+                    {analysis.isCurrentMonthSelected
+                      ? `${analysis.elapsedWorkingDays} duty days elapsed (${analysis.presentDays} present, ${analysis.absentDays} absent) • ${analysis.remainingWorkingDays} upcoming`
+                      : `Excluding weekends & holidays (${analysis.presentDays} present, ${analysis.absentDays} absent)`}
+                  </div>
                 </div>
+              </div>
+              <div className="text-2xl font-black text-slate-900 shrink-0">
+                {analysis.totalWorkingDays} Days
               </div>
             </div>
           </div>
@@ -1165,6 +1228,7 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                 const isFutureWorking = cell.isCurrentMonth && !isPre && !isHoliday && !isLeave && !isOff && cell.isFuture;
                 const isTodayDuty = cell.isCurrentMonth && !isPre && !isHoliday && !isLeave && !isOff && cell.isToday;
                 const isPastDuty = cell.isCurrentMonth && !isPre && !isHoliday && !isLeave && !isOff && cell.isPast;
+                const isAbsentDuty = (isPastDuty || isTodayDuty) && !cell.attendance;
 
                 return (
                   <div
@@ -1175,7 +1239,9 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                         : isPre
                         ? "bg-slate-100/50 text-slate-400 border-dashed"
                         : cell.isToday
-                        ? "bg-emerald-50/40 ring-1 ring-inset ring-emerald-400"
+                        ? cell.attendance
+                          ? "bg-emerald-50/40 ring-1 ring-inset ring-emerald-400"
+                          : "bg-rose-50/40 ring-1 ring-inset ring-rose-300"
                         : isHoliday
                         ? "bg-rose-50/40"
                         : isLeave
@@ -1184,6 +1250,8 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                         ? "bg-slate-100/40"
                         : isFutureWorking
                         ? "bg-slate-50/50 text-slate-600"
+                        : isAbsentDuty
+                        ? "bg-red-50/35 hover:bg-red-50/60"
                         : "bg-white hover:bg-emerald-50/20"
                     }`}
                   >
@@ -1291,57 +1359,99 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                       )}
 
                       {isTodayDuty && (
-                        <div className="bg-emerald-50 border border-emerald-300 rounded-lg p-1.5 text-[10px] space-y-1 shadow-2xs ring-2 ring-emerald-500/20">
-                          <div className="flex items-center justify-between font-black text-emerald-900">
-                            <span className="flex items-center gap-1">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse"></span>
-                              Today (Active)
-                            </span>
-                            <span className="text-[9px] text-emerald-700 font-extrabold bg-emerald-100 px-1 py-0.2 rounded">
-                              {cell.attendance ? "eSSL Live" : "In Progress"}
-                            </span>
+                        cell.attendance ? (
+                          <div className="bg-emerald-50 border border-emerald-300 rounded-lg p-1.5 text-[10px] space-y-1 shadow-2xs ring-2 ring-emerald-500/20">
+                            <div className="flex items-center justify-between font-black text-emerald-900">
+                              <span className="flex items-center gap-1">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse"></span>
+                                Present (Today)
+                              </span>
+                              <span className="text-[9px] text-emerald-700 font-extrabold bg-emerald-100 px-1 py-0.2 rounded">
+                                {cell.attendance.exitTime && cell.attendance.hoursWorked
+                                  ? `${Math.floor(cell.attendance.hoursWorked)}h ${Math.round((cell.attendance.hoursWorked % 1) * 60)}m`
+                                  : "eSSL Live"}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between text-[9px] text-emerald-950 font-semibold pt-1 border-t border-emerald-200/60">
+                              <span className="flex items-center gap-0.5" title="eSSL Check-In Time">
+                                <LogIn className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
+                                <strong>{cell.attendance.entryTime || "Checked In"}</strong>
+                              </span>
+                              <span className="flex items-center gap-0.5" title="eSSL Check-Out Time">
+                                <LogOut className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
+                                <strong>{cell.attendance.exitTime || "Active"}</strong>
+                              </span>
+                            </div>
                           </div>
-                          <div className="flex items-center justify-between text-[9px] text-emerald-950 font-semibold pt-1 border-t border-emerald-200/60">
-                            <span className="flex items-center gap-0.5" title="Login / Entry Time">
-                              <LogIn className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
-                              <strong>{cell.attendance?.entryTime || "09:15 AM"}</strong>
-                            </span>
-                            <span className="flex items-center gap-0.5" title="Logout / Exit Time">
-                              <LogOut className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
-                              <strong>{cell.attendance ? (cell.attendance.exitTime || "Active") : "06:30 PM"}</strong>
-                            </span>
+                        ) : (
+                          <div className="bg-red-50/90 border border-red-200 rounded-lg p-1.5 text-[10px] space-y-1 shadow-2xs">
+                            <div className="flex items-center justify-between font-black text-red-900">
+                              <span className="flex items-center gap-1">
+                                <XCircle className="w-2.5 h-2.5 text-red-600 shrink-0" />
+                                Absent
+                              </span>
+                              <span className="text-[8px] text-red-700 font-extrabold bg-red-100 px-1 py-0.2 rounded">
+                                No Check-In
+                              </span>
+                            </div>
+                            <div className="text-[9px] text-red-700/90 font-medium pt-0.5 border-t border-red-200/60">
+                              No eSSL punch yet
+                            </div>
                           </div>
-                        </div>
+                        )
                       )}
 
                       {isPastDuty && (
-                        <div className="bg-emerald-50/90 border border-emerald-200/90 rounded-lg p-1.5 text-[10px] space-y-1 shadow-2xs">
-                          <div className="flex items-center justify-between font-black text-emerald-900">
-                            <span className="flex items-center gap-1">
-                              <CheckCircle className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
-                              Present
-                            </span>
-                            <span className="text-[9px] text-emerald-700 font-extrabold bg-emerald-100/90 px-1 py-0.2 rounded">
-                              {cell.attendance?.hoursWorked
-                                ? `${Math.floor(cell.attendance.hoursWorked)}h ${Math.round((cell.attendance.hoursWorked % 1) * 60)}m`
-                                : "9h 15m"}
-                            </span>
+                        cell.attendance ? (
+                          <div className="bg-emerald-50/90 border border-emerald-200/90 rounded-lg p-1.5 text-[10px] space-y-1 shadow-2xs">
+                            <div className="flex items-center justify-between font-black text-emerald-900">
+                              <span className="flex items-center gap-1">
+                                <CheckCircle className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
+                                {cell.attendance.status === "HALF_DAY" ? "Half Day" : "Present"}
+                              </span>
+                              <span className="text-[9px] text-emerald-700 font-extrabold bg-emerald-100/90 px-1 py-0.2 rounded">
+                                {cell.attendance.hoursWorked
+                                  ? `${Math.floor(cell.attendance.hoursWorked)}h ${Math.round((cell.attendance.hoursWorked % 1) * 60)}m`
+                                  : "1 Punch"}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between text-[9px] text-emerald-950 font-semibold pt-1 border-t border-emerald-200/60">
+                              <span className="flex items-center gap-0.5" title="eSSL Check-In Time">
+                                <LogIn className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
+                                <strong>{cell.attendance.entryTime || "N/A"}</strong>
+                              </span>
+                              <span className="flex items-center gap-0.5" title="eSSL Check-Out Time">
+                                <LogOut className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
+                                <strong>{cell.attendance.exitTime || "No Out"}</strong>
+                              </span>
+                            </div>
                           </div>
-                          <div className="flex items-center justify-between text-[9px] text-emerald-950 font-semibold pt-1 border-t border-emerald-200/60">
-                            <span className="flex items-center gap-0.5" title="Login / Entry Time">
-                              <LogIn className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
-                              <strong>{cell.attendance?.entryTime || "09:15 AM"}</strong>
-                            </span>
-                            <span className="flex items-center gap-0.5" title="Logout / Exit Time">
-                              <LogOut className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
-                              <strong>{cell.attendance?.exitTime || "06:30 PM"}</strong>
-                            </span>
+                        ) : (
+                          <div className="bg-red-50/95 border border-red-200 rounded-lg p-1.5 text-[10px] space-y-1 shadow-2xs">
+                            <div className="flex items-center justify-between font-black text-red-900">
+                              <span className="flex items-center gap-1">
+                                <XCircle className="w-2.5 h-2.5 text-red-600 shrink-0" />
+                                Absent
+                              </span>
+                              <span className="text-[9px] text-red-700 font-extrabold bg-red-100 px-1 py-0.2 rounded">
+                                0h 0m
+                              </span>
+                            </div>
+                            <div className="text-[9px] text-red-700 font-semibold pt-1 border-t border-red-200/60 truncate">
+                              No Biometric Check-In
+                            </div>
                           </div>
-                        </div>
+                        )
                       )}
 
                       {cell.isCurrentMonth && !isPre && (isOff || isHoliday) && !isLeave && (
                         <div className="mt-1 space-y-1">
+                          {cell.attendance && !cell.compOff && !cell.isFuture && (
+                            <div className="bg-emerald-50/90 border border-emerald-200 rounded-lg px-1.5 py-1 text-[9px] font-semibold text-emerald-900 flex items-center justify-between">
+                              <span>In: {cell.attendance.entryTime || "--"}</span>
+                              <span>Out: {cell.attendance.exitTime || "Active"}</span>
+                            </div>
+                          )}
                           {cell.isFuture ? (
                             <div className="p-1 rounded-lg bg-slate-100/70 border border-slate-200/60 text-slate-400 text-[9px] font-semibold text-center">
                               Scheduled Off
@@ -1428,7 +1538,11 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
             <span className="font-semibold text-slate-800">Status Legend:</span>
             <div className="flex items-center gap-1.5">
               <span className="w-3 h-3 rounded-full bg-emerald-500" />
-              <span className="font-semibold text-emerald-800">Present (Duty Login / Logout)</span>
+              <span className="font-semibold text-emerald-800">Present (eSSL Check-In)</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded-full bg-red-500" />
+              <span className="font-semibold text-red-800">Absent (No Biometric Check-In)</span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="w-3 h-3 rounded-full bg-sky-500" />

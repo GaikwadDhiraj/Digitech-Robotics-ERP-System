@@ -141,6 +141,7 @@ export default function AttendanceCsvExportModal({
         "Month",
         "Total Working Days",
         "Present Days",
+        "Absent Days",
         "Biometric Punched Days",
         "Total Biometric Hours",
         "Approved Leaves",
@@ -172,6 +173,7 @@ export default function AttendanceCsvExportModal({
         let remainingWorkingDays = 0;
         let elapsedWorkingDays = 0;
         let presentDays = 0;
+        let absentDays = 0;
         let biometricPunchedDays = 0;
         let totalBiometricHours = 0;
 
@@ -248,10 +250,14 @@ export default function AttendanceCsvExportModal({
           } else if (isCurrentMonthSelected && isFuture) {
             remainingWorkingDays++;
             dayCells.push("Scheduled");
-          } else {
+          } else if (att) {
             elapsedWorkingDays++;
             presentDays++;
-            dayCells.push(att ? `P (${punchLabel})` : "P (Regular)");
+            dayCells.push(`P (${punchLabel})`);
+          } else {
+            elapsedWorkingDays++;
+            absentDays++;
+            dayCells.push("A (Absent - No Check-In)");
           }
         }
 
@@ -269,6 +275,7 @@ export default function AttendanceCsvExportModal({
           monthLabel,
           totalWorkingDays,
           presentDays,
+          absentDays,
           biometricPunchedDays,
           totalBiometricHours.toFixed(2),
           leaveApprovedCount,
