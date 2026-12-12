@@ -41,7 +41,7 @@ export default function AdminDashboardPage() {
       setLoadingLeaves(false);
     }
   };
-
+  //aaa
   useEffect(() => {
     fetchLeaves();
   }, []);
@@ -187,133 +187,133 @@ export default function AdminDashboardPage() {
 
         {/* Action Center: Pending Leave Sanctions */}
         {canViewLeaves && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="p-6 border-b border-slate-100 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-5 h-5 text-amber-500" />
-              <div>
-                <h3 className="font-bold text-base text-slate-900">Priority: Pending Leave Approvals</h3>
-                <p className="text-xs text-slate-500">Quickly approve or reject employee leave requests</p>
-              </div>
-            </div>
-            <Link
-              href="/admin/leaves"
-              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 flex items-center gap-1"
-            >
-              <span>View All ({pendingLeaves.length})</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-
-          {loadingLeaves ? (
-            <div className="p-12 text-center text-xs text-slate-400">Loading pending requests...</div>
-          ) : pendingLeaves.length === 0 ? (
-            <div className="p-12 text-center text-slate-500 space-y-1">
-              <CheckCircle className="w-8 h-8 text-emerald-500 mx-auto" />
-              <div className="font-semibold text-slate-800 text-sm">No Pending Leave Sanctions</div>
-              <p className="text-xs text-slate-400">All leave requests have been reviewed and sanctioned.</p>
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-100">
-              {pendingLeaves.slice(0, 5).map((leave) => (
-                <div key={leave.id} className="p-5 hover:bg-slate-50/60 transition flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <div className="flex items-start gap-3">
-                    <div className="w-10 h-10 rounded-xl overflow-hidden bg-slate-100 ring-2 ring-indigo-500/10 shrink-0">
-                      {leave.user?.avatarUrl ? (
-                        <img src={leave.user.avatarUrl} alt={leave.user.name} className="w-full h-full object-cover" />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center font-bold text-indigo-700 bg-indigo-50">
-                          {leave.user?.name?.substring(0, 2).toUpperCase()}
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-sm text-slate-900">{leave.user?.name}</span>
-                        <span className="text-xs px-2 py-0.2 rounded-full font-medium bg-slate-100 text-slate-600">
-                          {leave.user?.designation}
-                        </span>
-                      </div>
-                      <div className="text-xs text-slate-600 mt-1 flex items-center gap-2">
-                        <span className="font-semibold text-indigo-700">{leave.leaveType}</span>
-                        <span>•</span>
-                        <span>{leave.daysCount} {leave.daysCount === 1 ? "day" : "days"}</span>
-                        <span>•</span>
-                        <span>
-                          {new Date(leave.startDate).toLocaleDateString()} — {new Date(leave.endDate).toLocaleDateString()}
-                        </span>
-                      </div>
-                      <div className="text-xs text-slate-500 mt-1 italic">
-                        "{leave.reason}"
-                      </div>
-                    </div>
-                  </div>
-
-                  {canApproveLeaves && (
-                    <div className="flex items-center gap-2 self-end md:self-auto shrink-0">
-                      <button
-                        onClick={() => handleQuickSanction(leave.id, "REJECTED")}
-                        disabled={quickActionLoading === leave.id}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-xs transition cursor-pointer disabled:opacity-50"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                        Reject
-                      </button>
-                      <button
-                        onClick={() => handleQuickSanction(leave.id, "APPROVED")}
-                        disabled={quickActionLoading === leave.id}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs shadow-xs transition cursor-pointer disabled:opacity-50"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        Approve
-                      </button>
-                    </div>
-                  )}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="p-6 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-amber-500" />
+                <div>
+                  <h3 className="font-bold text-base text-slate-900">Priority: Pending Leave Approvals</h3>
+                  <p className="text-xs text-slate-500">Quickly approve or reject employee leave requests</p>
                 </div>
-              ))}
+              </div>
+              <Link
+                href="/admin/leaves"
+                className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 flex items-center gap-1"
+              >
+                <span>View All ({pendingLeaves.length})</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
             </div>
-          )}
-        </div>
+
+            {loadingLeaves ? (
+              <div className="p-12 text-center text-xs text-slate-400">Loading pending requests...</div>
+            ) : pendingLeaves.length === 0 ? (
+              <div className="p-12 text-center text-slate-500 space-y-1">
+                <CheckCircle className="w-8 h-8 text-emerald-500 mx-auto" />
+                <div className="font-semibold text-slate-800 text-sm">No Pending Leave Sanctions</div>
+                <p className="text-xs text-slate-400">All leave requests have been reviewed and sanctioned.</p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {pendingLeaves.slice(0, 5).map((leave) => (
+                  <div key={leave.id} className="p-5 hover:bg-slate-50/60 transition flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div className="flex items-start gap-3">
+                      <div className="w-10 h-10 rounded-xl overflow-hidden bg-slate-100 ring-2 ring-indigo-500/10 shrink-0">
+                        {leave.user?.avatarUrl ? (
+                          <img src={leave.user.avatarUrl} alt={leave.user.name} className="w-full h-full object-cover" />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center font-bold text-indigo-700 bg-indigo-50">
+                            {leave.user?.name?.substring(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-sm text-slate-900">{leave.user?.name}</span>
+                          <span className="text-xs px-2 py-0.2 rounded-full font-medium bg-slate-100 text-slate-600">
+                            {leave.user?.designation}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-600 mt-1 flex items-center gap-2">
+                          <span className="font-semibold text-indigo-700">{leave.leaveType}</span>
+                          <span>•</span>
+                          <span>{leave.daysCount} {leave.daysCount === 1 ? "day" : "days"}</span>
+                          <span>•</span>
+                          <span>
+                            {new Date(leave.startDate).toLocaleDateString()} — {new Date(leave.endDate).toLocaleDateString()}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-500 mt-1 italic">
+                          "{leave.reason}"
+                        </div>
+                      </div>
+                    </div>
+
+                    {canApproveLeaves && (
+                      <div className="flex items-center gap-2 self-end md:self-auto shrink-0">
+                        <button
+                          onClick={() => handleQuickSanction(leave.id, "REJECTED")}
+                          disabled={quickActionLoading === leave.id}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-xs transition cursor-pointer disabled:opacity-50"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          Reject
+                        </button>
+                        <button
+                          onClick={() => handleQuickSanction(leave.id, "APPROVED")}
+                          disabled={quickActionLoading === leave.id}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs shadow-xs transition cursor-pointer disabled:opacity-50"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Approve
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
 
         {/* Recent Employees Table Preview */}
         {canManageEmployees && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
-          <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-4">
-            <div>
-              <h3 className="font-bold text-slate-900 text-base">Recently Added Employees</h3>
-              <p className="text-xs text-slate-500">Employee designations and departments</p>
-            </div>
-            <Link
-              href="/admin/employees"
-              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 flex items-center gap-1"
-            >
-              <span>Manage All Staff</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {scopedEmployees.slice(0, 3).map((emp) => (
-              <div key={emp.id} className="p-4 rounded-xl border border-slate-100 bg-slate-50/50 flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl overflow-hidden bg-white ring-1 ring-slate-200 shrink-0">
-                  {emp.avatarUrl ? (
-                    <img src={emp.avatarUrl} alt={emp.name} className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center font-bold text-xs text-indigo-700">
-                      {emp.name.substring(0, 2).toUpperCase()}
-                    </div>
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="font-bold text-xs text-slate-900 truncate">{emp.name}</div>
-                  <div className="text-[11px] text-indigo-600 truncate font-medium">{emp.designation}</div>
-                  <div className="text-[10px] text-slate-400 font-mono">{emp.employeeId}</div>
-                </div>
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-4">
+              <div>
+                <h3 className="font-bold text-slate-900 text-base">Recently Added Employees</h3>
+                <p className="text-xs text-slate-500">Employee designations and departments</p>
               </div>
-            ))}
+              <Link
+                href="/admin/employees"
+                className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 flex items-center gap-1"
+              >
+                <span>Manage All Staff</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {scopedEmployees.slice(0, 3).map((emp) => (
+                <div key={emp.id} className="p-4 rounded-xl border border-slate-100 bg-slate-50/50 flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl overflow-hidden bg-white ring-1 ring-slate-200 shrink-0">
+                    {emp.avatarUrl ? (
+                      <img src={emp.avatarUrl} alt={emp.name} className="w-full h-full object-cover" />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center font-bold text-xs text-indigo-700">
+                        {emp.name.substring(0, 2).toUpperCase()}
+                      </div>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-bold text-xs text-slate-900 truncate">{emp.name}</div>
+                    <div className="text-[11px] text-indigo-600 truncate font-medium">{emp.designation}</div>
+                    <div className="text-[10px] text-slate-400 font-mono">{emp.employeeId}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
         )}
       </div>
     </DashboardShell>
