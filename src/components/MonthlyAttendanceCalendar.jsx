@@ -24,6 +24,7 @@ import {
   Award,
   Loader2,
 } from "lucide-react";
+import { resolveAttendanceDisplay, formatDurationLabel } from "@/lib/attendanceUtils";
 
 const MONTHS = [
   { value: 0, label: "January" },
@@ -157,31 +158,21 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
     if (!targetUser?.id) return;
     try {
       setLoading(true);
-      const [leavesRes, balancesRes, holidaysRes, compOffsRes, settingsRes, attendanceRes] = await Promise.all([
-        fetch(`/api/leaves?userId=${targetUser.id}`),
-        fetch(`/api/leave-balances?userId=${targetUser.id}&year=${selectedYear}`),
-        fetch(`/api/holidays?year=${selectedYear}`),
-        fetch(`/api/comp-offs?userId=${targetUser.id}`),
-        fetch("/api/calendar-settings"),
-        fetch(`/api/attendance?userId=${targetUser.id}&year=${selectedYear}`),
-      ]);
+      const res = await fetch(
+        `/api/calendar-data?userId=${encodeURIComponent(targetUser.id)}&year=${selectedYear}`
+      );
+      const payload = await res.json();
 
-      const [leavesData, balancesData, holidaysData, compOffsData, settingsData, attendanceData] = await Promise.all([
-        leavesRes.json(),
-        balancesRes.json(),
-        holidaysRes.json(),
-        compOffsRes.json(),
-        settingsRes.json(),
-        attendanceRes.json(),
-      ]);
-
-      if (leavesData.success) setLeaves(leavesData.data);
-      if (balancesData.success) setBalances(balancesData.data);
-      if (holidaysData.success) setHolidays(holidaysData.data);
-      if (compOffsData.success) setCompOffs(compOffsData.data);
-      if (settingsData.success && settingsData.data) setCalendarSetting(settingsData.data);
-      if (attendanceData.success && Array.isArray(attendanceData.data)) {
-        setAttendanceRecords(attendanceData.data);
+      if (payload.success && payload.data) {
+        const d = payload.data;
+        if (Array.isArray(d.leaves)) setLeaves(d.leaves);
+        if (Array.isArray(d.balances)) setBalances(d.balances);
+        if (Array.isArray(d.holidays)) setHolidays(d.holidays);
+        if (Array.isArray(d.compOffs)) setCompOffs(d.compOffs);
+        if (d.calendarSetting) setCalendarSetting(d.calendarSetting);
+        if (Array.isArray(d.attendanceRecords)) {
+          setAttendanceRecords(d.attendanceRecords);
+        }
       }
     } catch (err) {
       console.error(err);
@@ -311,8 +302,11 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
           })
         : null;
 
-      const attendance = !isPreJoining
+      const rawAttendance = !isPreJoining
         ? attendanceRecords.find((a) => (a.date || "").split("T")[0] === dateString)
+        : null;
+      const attendance = rawAttendance
+        ? resolveAttendanceDisplay(rawAttendance, dateString)
         : null;
 
       days.push({
@@ -1367,8 +1361,8 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                                 Present (Today)
                               </span>
                               <span className="text-[9px] text-emerald-700 font-extrabold bg-emerald-100 px-1 py-0.2 rounded">
-                                {cell.attendance.exitTime && cell.attendance.hoursWorked
-                                  ? `${Math.floor(cell.attendance.hoursWorked)}h ${Math.round((cell.attendance.hoursWorked % 1) * 60)}m`
+                                {cell.attendance.exitTime
+                                  ? formatDurationLabel(cell.attendance.hoursWorked)
                                   : "eSSL Live"}
                               </span>
                             </div>
@@ -1377,9 +1371,22 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                                 <LogIn className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
                                 <strong>{cell.attendance.entryTime || "Checked In"}</strong>
                               </span>
-                              <span className="flex items-center gap-0.5" title="eSSL Check-Out Time">
+                              <span
+                                className="flex items-center gap-0.5"
+                                title={
+                                  cell.attendance.isDefaultCheckout
+                                    ? "Default 06:30 PM check-out applied (no eSSL out-punch)"
+                                    : "eSSL Check-Out Time"
+                                }
+                              >
                                 <LogOut className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
-                                <strong>{cell.attendance.exitTime || "Active"}</strong>
+                                <strong>
+                                  {cell.attendance.exitTime
+                                    ? cell.attendance.isDefaultCheckout
+                                      ? `${cell.attendance.exitTime}*`
+                                      : cell.attendance.exitTime
+                                    : "Active"}
+                                </strong>
                               </span>
                             </div>
                           </div>
@@ -1407,12 +1414,17 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                             <div className="flex items-center justify-between font-black text-emerald-900">
                               <span className="flex items-center gap-1">
                                 <CheckCircle className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
-                                {cell.attendance.status === "HALF_DAY" ? "Half Day" : "Present"}
+                                {cell.attendance.effectiveStatus === "HALF_DAY" ? "Half Day" : "Present"}
                               </span>
-                              <span className="text-[9px] text-emerald-700 font-extrabold bg-emerald-100/90 px-1 py-0.2 rounded">
-                                {cell.attendance.hoursWorked
-                                  ? `${Math.floor(cell.attendance.hoursWorked)}h ${Math.round((cell.attendance.hoursWorked % 1) * 60)}m`
-                                  : "1 Punch"}
+                              <span
+                                title={
+                                  cell.attendance.isDefaultCheckout
+                                    ? "Calculated using default 06:30 PM checkout"
+                                    : "Total hours worked"
+                                }
+                                className="text-[9px] text-emerald-700 font-extrabold bg-emerald-100/90 px-1 py-0.2 rounded"
+                              >
+                                {formatDurationLabel(cell.attendance.hoursWorked)}
                               </span>
                             </div>
                             <div className="flex items-center justify-between text-[9px] text-emerald-950 font-semibold pt-1 border-t border-emerald-200/60">
@@ -1420,9 +1432,20 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                                 <LogIn className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
                                 <strong>{cell.attendance.entryTime || "N/A"}</strong>
                               </span>
-                              <span className="flex items-center gap-0.5" title="eSSL Check-Out Time">
+                              <span
+                                className="flex items-center gap-0.5"
+                                title={
+                                  cell.attendance.isDefaultCheckout
+                                    ? "Default 06:30 PM check-out (forgot to check out)"
+                                    : "eSSL Check-Out Time"
+                                }
+                              >
                                 <LogOut className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
-                                <strong>{cell.attendance.exitTime || "No Out"}</strong>
+                                <strong>
+                                  {cell.attendance.isDefaultCheckout
+                                    ? `${cell.attendance.exitTime}*`
+                                    : cell.attendance.exitTime || "06:30 PM*"}
+                                </strong>
                               </span>
                             </div>
                           </div>
@@ -1538,7 +1561,7 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
             <span className="font-semibold text-slate-800">Status Legend:</span>
             <div className="flex items-center gap-1.5">
               <span className="w-3 h-3 rounded-full bg-emerald-500" />
-              <span className="font-semibold text-emerald-800">Present (eSSL Check-In)</span>
+              <span className="font-semibold text-emerald-800">Present (eSSL Check-In • 6:30 PM* Default Out if missed)</span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="w-3 h-3 rounded-full bg-red-500" />

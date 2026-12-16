@@ -14,15 +14,20 @@ import {
   Globe,
 } from "lucide-react";
 import {
+  ADMIN_EMAIL,
+  ALL_LOCATIONS_VALUE,
+  DEFAULT_LOCATION_NAME,
   PERMISSION_GROUPS,
   ALL_PERMISSION_KEYS,
   normalizeDeptPermissions,
   normalizeLocationName,
+  isAllLocationsValue,
 } from "@/lib/permissions";
 
 export default function DepartmentPermissionsModal({
   department,
   employees = [],
+  locations = [],
   onClose,
   onSaved,
 }) {
@@ -38,11 +43,14 @@ export default function DepartmentPermissionsModal({
     [config.tasks]
   );
 
-  // Put members of this department first, then other staff (excluding super admin role where appropriate)
+  // Include all employees except the Main Super Admin (including Sub-Admins & Managers)
   const sortedEmployees = useMemo(() => {
     const deptLower = (department?.name || "").trim().toLowerCase();
+    const deptIsCommon = isAllLocationsValue(department?.location);
     const deptLocLower = normalizeLocationName(department?.location).toLowerCase();
-    const list = employees.filter((e) => e.role !== "ADMIN");
+    const list = employees.filter(
+      (e) => e.email?.toLowerCase() !== ADMIN_EMAIL.toLowerCase()
+    );
     const matchesSearch = (e) => {
       if (!empSearch.trim()) return true;
       const q = empSearch.toLowerCase();
@@ -60,18 +68,44 @@ export default function DepartmentPermissionsModal({
       .sort((a, b) => {
         const aInDept =
           (a.department || "").trim().toLowerCase() === deptLower &&
-          normalizeLocationName(a.location).toLowerCase() === deptLocLower
+          (deptIsCommon || normalizeLocationName(a.location).toLowerCase() === deptLocLower)
             ? 0
             : 1;
         const bInDept =
           (b.department || "").trim().toLowerCase() === deptLower &&
-          normalizeLocationName(b.location).toLowerCase() === deptLocLower
+          (deptIsCommon || normalizeLocationName(b.location).toLowerCase() === deptLocLower)
             ? 0
             : 1;
         if (aInDept !== bInDept) return aInDept - bInDept;
         return (a.name || "").localeCompare(b.name || "");
       });
   }, [employees, department?.name, department?.location, empSearch]);
+
+  const specificLocationOptions = useMemo(() => {
+    const set = new Set([DEFAULT_LOCATION_NAME]);
+    locations.forEach((l) => {
+      if (l?.name && !isAllLocationsValue(l.name)) set.add(normalizeLocationName(l.name));
+    });
+    employees.forEach((e) => {
+      if (e?.location && !isAllLocationsValue(e.location)) {
+        set.add(normalizeLocationName(e.location));
+      }
+    });
+    return Array.from(set).sort();
+  }, [locations, employees]);
+
+  const toggleAllowedLocation = (loc) => {
+    setConfig((prev) => {
+      const list = prev.allowedLocations || [];
+      const exists = list.some((x) => x.toLowerCase() === loc.toLowerCase());
+      return {
+        ...prev,
+        allowedLocations: exists
+          ? list.filter((x) => x.toLowerCase() !== loc.toLowerCase())
+          : [...list, loc],
+      };
+    });
+  };
 
   const toggleTask = (key) => {
     setConfig((prev) => ({
@@ -344,13 +378,63 @@ export default function DepartmentPermissionsModal({
                   />
                   <div>
                     <div className="text-xs font-bold text-slate-900">
-                      Only {normalizeLocationName(department.location)}
+                      {isAllLocationsValue(department.location)
+                        ? "Manager's Assigned Office Only"
+                        : `Only ${normalizeLocationName(department.location)}`}
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      Manage staff only at this office location.
+                      Manage staff only at the {isAllLocationsValue(department.location) ? "manager's" : "this"} office location.
                     </div>
                   </div>
                 </label>
+
+                <label
+                  className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition ${
+                    config.locationScope === "SPECIFIC_LOCATIONS"
+                      ? "bg-emerald-50/60 border-emerald-300"
+                      : "bg-slate-50/50 border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="locationScope"
+                    checked={config.locationScope === "SPECIFIC_LOCATIONS"}
+                    onChange={() => setConfig((prev) => ({ ...prev, locationScope: "SPECIFIC_LOCATIONS" }))}
+                    className="mt-0.5 accent-emerald-700"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">
+                      Specific Selected Locations
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Pick exact branch offices allowed below.
+                    </div>
+                  </div>
+                </label>
+
+                {config.locationScope === "SPECIFIC_LOCATIONS" && (
+                  <div className="pl-3 space-y-1.5 max-h-32 overflow-y-auto">
+                    {specificLocationOptions.map((loc) => {
+                      const checked = (config.allowedLocations || []).some(
+                        (x) => x.toLowerCase() === loc.toLowerCase()
+                      );
+                      return (
+                        <label
+                          key={loc}
+                          className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-emerald-50/60 border border-slate-200 cursor-pointer text-xs font-semibold text-slate-800"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleAllowedLocation(loc)}
+                            className="accent-emerald-700"
+                          />
+                          <span>{loc}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
 
                 <label
                   className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition ${

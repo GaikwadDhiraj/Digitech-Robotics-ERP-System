@@ -3,6 +3,7 @@
 import React, { useState, useMemo } from "react";
 import { Download, X, CalendarDays, FileSpreadsheet, CheckCircle, AlertCircle } from "lucide-react";
 import { DEFAULT_LOCATION_NAME, normalizeLocationName } from "@/lib/permissions";
+import { resolveAttendanceDisplay } from "@/lib/attendanceUtils";
 
 const MONTHS = [
   { value: 0, label: "January", short: "Jan" },
@@ -227,7 +228,8 @@ export default function AttendanceCsvExportModal({
               })
             : null;
 
-          const att = !isPreJoining ? empAttMap[dateString] : null;
+          const rawAtt = !isPreJoining ? empAttMap[dateString] : null;
+          const att = rawAtt ? resolveAttendanceDisplay(rawAtt, dateString) : null;
           if (att) {
             biometricPunchedDays++;
             if (typeof att.hoursWorked === "number" && !isNaN(att.hoursWorked)) {
@@ -236,8 +238,8 @@ export default function AttendanceCsvExportModal({
           }
 
           const punchLabel = att
-            ? att.exitTime && att.exitTime !== att.entryTime
-              ? `${att.entryTime || ""}-${att.exitTime} (${Number(att.hoursWorked || 0).toFixed(1)}h)`
+            ? att.exitTime
+              ? `${att.entryTime || ""}-${att.exitTime}${att.isDefaultCheckout ? "*" : ""} (${Number(att.hoursWorked || 0).toFixed(1)}h)`
               : `${att.entryTime || "Punch"} (Active)`
             : "";
 

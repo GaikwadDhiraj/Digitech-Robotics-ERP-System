@@ -1,4 +1,19 @@
 export const ADMIN_EMAIL = "dvgaikwad333@gmail.com";
+export const DEFAULT_LOCATION_NAME = "SB Road Office";
+export const ALL_LOCATIONS_VALUE = "All Locations";
+
+export function isAllLocationsValue(loc) {
+  return String(loc || "").trim().toLowerCase() === ALL_LOCATIONS_VALUE.toLowerCase();
+}
+
+export function normalizeLocationName(loc) {
+  const trimmed = String(loc || "").trim();
+  if (!trimmed) return DEFAULT_LOCATION_NAME;
+  if (trimmed.toLowerCase() === ALL_LOCATIONS_VALUE.toLowerCase()) {
+    return ALL_LOCATIONS_VALUE;
+  }
+  return trimmed;
+}
 
 export const PERMISSION_GROUPS = [
   {
@@ -79,8 +94,8 @@ export const PERMISSION_GROUPS = [
       },
       {
         key: "org_manage",
-        label: "Manage Departments",
-        description: "Create, edit, or remove departments inside Organization Management.",
+        label: "Manage Departments & Locations",
+        description: "Create, edit, or remove departments and office locations.",
       },
     ],
   },
@@ -90,24 +105,23 @@ export const ALL_PERMISSION_KEYS = PERMISSION_GROUPS.flatMap((g) =>
   g.permissions.map((p) => p.key)
 );
 
-export const DEFAULT_LOCATION_NAME = "SB Road Office";
-
-export function normalizeLocationName(loc) {
-  return (loc || DEFAULT_LOCATION_NAME).trim() || DEFAULT_LOCATION_NAME;
+function buildNormalizedTasks(rawTasks) {
+  const tasks = {};
+  for (const key of ALL_PERMISSION_KEYS) {
+    tasks[key] = Boolean(rawTasks && rawTasks[key]);
+  }
+  return tasks;
 }
 
 export function createDefaultDeptPermissions() {
-  const tasks = {};
-  for (const key of ALL_PERMISSION_KEYS) {
-    tasks[key] = false;
-  }
   return {
     enabled: false,
     applyTo: "MANAGERS_ONLY", // "MANAGERS_ONLY" | "HEAD_AND_MANAGERS" | "ALL_MEMBERS"
     scope: "OWN_DEPARTMENT", // "OWN_DEPARTMENT" | "ALL_DEPARTMENTS"
-    locationScope: "OWN_LOCATION", // "OWN_LOCATION" | "ALL_LOCATIONS"
+    locationScope: "OWN_LOCATION", // "OWN_LOCATION" | "SPECIFIC_LOCATIONS" | "ALL_LOCATIONS"
+    allowedLocations: [],
     managerUserIds: [],
-    tasks,
+    tasks: buildNormalizedTasks(null),
   };
 }
 
@@ -125,13 +139,6 @@ export function normalizeDeptPermissions(raw) {
   }
   if (typeof parsed !== "object" || parsed === null) return base;
 
-  const normalizedTasks = { ...base.tasks };
-  if (parsed.tasks && typeof parsed.tasks === "object") {
-    for (const key of ALL_PERMISSION_KEYS) {
-      normalizedTasks[key] = Boolean(parsed.tasks[key]);
-    }
-  }
-
   return {
     enabled: Boolean(parsed.enabled),
     applyTo: ["MANAGERS_ONLY", "HEAD_AND_MANAGERS", "ALL_MEMBERS"].includes(parsed.applyTo)
@@ -140,13 +147,63 @@ export function normalizeDeptPermissions(raw) {
     scope: ["OWN_DEPARTMENT", "ALL_DEPARTMENTS"].includes(parsed.scope)
       ? parsed.scope
       : base.scope,
-    locationScope: ["OWN_LOCATION", "ALL_LOCATIONS"].includes(parsed.locationScope)
+    locationScope: ["OWN_LOCATION", "SPECIFIC_LOCATIONS", "ALL_LOCATIONS"].includes(
+      parsed.locationScope
+    )
       ? parsed.locationScope
       : base.locationScope,
+    allowedLocations: Array.isArray(parsed.allowedLocations)
+      ? parsed.allowedLocations.filter((l) => typeof l === "string" && l.trim().length > 0)
+      : [],
     managerUserIds: Array.isArray(parsed.managerUserIds)
       ? parsed.managerUserIds.filter((id) => typeof id === "string" && id.trim().length > 0)
       : [],
-    tasks: normalizedTasks,
+    tasks: buildNormalizedTasks(parsed.tasks),
+  };
+}
+
+export function createDefaultUserPermissions() {
+  return {
+    enabled: false,
+    deptScope: "OWN_DEPARTMENT", // "OWN_DEPARTMENT" | "SPECIFIC_DEPARTMENTS" | "ALL_DEPARTMENTS"
+    locScope: "OWN_LOCATION", // "OWN_LOCATION" | "SPECIFIC_LOCATIONS" | "ALL_LOCATIONS"
+    allowedDepartments: [],
+    allowedLocations: [],
+    tasks: buildNormalizedTasks(null),
+  };
+}
+
+export function normalizeUserPermissions(raw) {
+  const base = createDefaultUserPermissions();
+  if (!raw) return base;
+
+  let parsed = raw;
+  if (typeof raw === "string") {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return base;
+    }
+  }
+  if (typeof parsed !== "object" || parsed === null) return base;
+
+  return {
+    enabled: Boolean(parsed.enabled),
+    deptScope: ["OWN_DEPARTMENT", "SPECIFIC_DEPARTMENTS", "ALL_DEPARTMENTS"].includes(
+      parsed.deptScope
+    )
+      ? parsed.deptScope
+      : base.deptScope,
+    locScope: ["OWN_LOCATION", "SPECIFIC_LOCATIONS", "ALL_LOCATIONS"].includes(parsed.locScope)
+      ? parsed.locScope
+      : base.locScope,
+    allowedDepartments: Array.isArray(parsed.allowedDepartments)
+      ? parsed.allowedDepartments.filter((d) => typeof d === "string" && d.trim().length > 0)
+      : [],
+    allowedLocations: Array.isArray(parsed.allowedLocations)
+      ? parsed.allowedLocations.filter((l) => typeof l === "string" && l.trim().length > 0)
+      : [],
+    tasks: buildNormalizedTasks(parsed.tasks),
   };
 }
 
@@ -156,15 +213,22 @@ export function countEnabledPermissions(raw) {
   return ALL_PERMISSION_KEYS.filter((k) => perms.tasks[k]).length;
 }
 
+export function countEnabledUserPermissions(raw) {
+  const perms = normalizeUserPermissions(raw);
+  if (!perms.enabled) return 0;
+  return ALL_PERMISSION_KEYS.filter((k) => perms.tasks[k]).length;
+}
+
 /**
- * Resolves effective RBAC permissions for a user across all departments.
- * Super Admins receive full wildcard access across all departments.
+ * Resolves effective RBAC permissions for a user.
+ * Strictly ONLY the Main Super Admin (dvgaikwad333@gmail.com) gets automatic full access.
+ * Sub-Admins (role === "ADMIN") and Department Managers get ONLY what the Super Admin grants
+ * via per-user customPermissions and/or department permissions.
  */
 export function computeUserPermissions(user, departments = []) {
   const isFullAdmin =
     Boolean(user) &&
-    (user.role === "ADMIN" ||
-      user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase());
+    user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
 
   if (isFullAdmin) {
     const allTasks = {};
@@ -193,60 +257,115 @@ export function computeUserPermissions(user, departments = []) {
   let allDepartmentsAccess = false;
   let allLocationsAccess = false;
 
-  if (user && Array.isArray(departments)) {
+  if (user) {
     const userDeptLower = (user.department || "").trim().toLowerCase();
-    const userLocLower = normalizeLocationName(user.location).toLowerCase();
+    const userLoc = normalizeLocationName(user.location);
+    const userLocLower = userLoc.toLowerCase();
     const userNameLower = (user.name || "").trim().toLowerCase();
 
-    for (const dept of departments) {
-      const cfg = normalizeDeptPermissions(dept.permissions);
-      if (!cfg.enabled) continue;
+    // 1. Apply individual custom permissions assigned by Super Admin to this specific Admin/Manager
+    const customCfg = normalizeUserPermissions(user.customPermissions);
+    if (customCfg.enabled) {
+      const enabledKeys = ALL_PERMISSION_KEYS.filter((k) => customCfg.tasks[k]);
+      if (enabledKeys.length > 0) {
+        for (const k of enabledKeys) effectiveTasks[k] = true;
 
-      const enabledKeys = ALL_PERMISSION_KEYS.filter((k) => cfg.tasks[k]);
-      if (enabledKeys.length === 0) continue;
+        const deptNames =
+          customCfg.deptScope === "SPECIFIC_DEPARTMENTS"
+            ? customCfg.allowedDepartments.map((d) => d.trim().toLowerCase())
+            : customCfg.deptScope === "OWN_DEPARTMENT" && userDeptLower
+            ? [userDeptLower]
+            : [];
+        if (customCfg.deptScope === "ALL_DEPARTMENTS") allDepartmentsAccess = true;
+        else deptNames.forEach((d) => allowedDeptSet.add(d));
 
-      const deptNameLower = (dept.name || "").trim().toLowerCase();
-      const deptLoc = normalizeLocationName(dept.location);
-      const deptLocLower = deptLoc.toLowerCase();
-      const headNameLower = (dept.headName || "").trim().toLowerCase();
-      const isListedManager = cfg.managerUserIds.includes(user.id);
-      const isInLoc = deptLocLower === userLocLower;
-      const isDeptHead = Boolean(headNameLower && userNameLower && headNameLower === userNameLower && isInLoc);
-      const isInDept = Boolean(deptNameLower && userDeptLower && deptNameLower === userDeptLower && isInLoc);
+        const locNames =
+          customCfg.locScope === "SPECIFIC_LOCATIONS"
+            ? customCfg.allowedLocations.map((l) => normalizeLocationName(l).toLowerCase())
+            : customCfg.locScope === "OWN_LOCATION"
+            ? [userLocLower]
+            : [];
+        if (customCfg.locScope === "ALL_LOCATIONS") allLocationsAccess = true;
+        else locNames.forEach((l) => allowedLocSet.add(l));
 
-      let matchesUser = false;
-      if (cfg.applyTo === "ALL_MEMBERS") {
-        matchesUser = isInDept || isListedManager || isDeptHead;
-      } else if (cfg.applyTo === "HEAD_AND_MANAGERS") {
-        matchesUser = isListedManager || isDeptHead;
-      } else {
-        // MANAGERS_ONLY
-        matchesUser = isListedManager;
+        accessRules.push({
+          deptScope: customCfg.deptScope,
+          deptNames,
+          locScope: customCfg.locScope,
+          locNames,
+        });
       }
+    }
 
-      if (!matchesUser) continue;
+    // 2. Apply department-level delegated permissions
+    if (Array.isArray(departments)) {
+      for (const dept of departments) {
+        const cfg = normalizeDeptPermissions(dept.permissions);
+        if (!cfg.enabled) continue;
 
-      for (const k of enabledKeys) {
-        effectiveTasks[k] = true;
+        const enabledKeys = ALL_PERMISSION_KEYS.filter((k) => cfg.tasks[k]);
+        if (enabledKeys.length === 0) continue;
+
+        const deptNameLower = (dept.name || "").trim().toLowerCase();
+        const deptIsCommon = isAllLocationsValue(dept.location);
+        const deptLoc = normalizeLocationName(dept.location);
+        const deptLocLower = deptLoc.toLowerCase();
+        const headNameLower = (dept.headName || "").trim().toLowerCase();
+
+        const isListedManager = cfg.managerUserIds.includes(user.id);
+        const isInLoc = deptIsCommon || deptLocLower === userLocLower;
+        const isDeptHead = Boolean(
+          headNameLower && userNameLower && headNameLower === userNameLower && isInLoc
+        );
+        const isInDept = Boolean(
+          deptNameLower && userDeptLower && deptNameLower === userDeptLower && isInLoc
+        );
+
+        let matchesUser = false;
+        if (cfg.applyTo === "ALL_MEMBERS") {
+          matchesUser = isInDept || isListedManager || isDeptHead;
+        } else if (cfg.applyTo === "HEAD_AND_MANAGERS") {
+          matchesUser = isListedManager || isDeptHead;
+        } else {
+          // MANAGERS_ONLY
+          matchesUser = isListedManager;
+        }
+
+        if (!matchesUser) continue;
+
+        for (const k of enabledKeys) {
+          effectiveTasks[k] = true;
+        }
+
+        const deptNames = deptNameLower ? [deptNameLower] : [];
+        if (cfg.scope === "ALL_DEPARTMENTS") {
+          allDepartmentsAccess = true;
+        } else if (dept.name) {
+          allowedDeptSet.add(dept.name);
+        }
+
+        // For common ("All Locations") departments, OWN_LOCATION resolves to the manager's own location
+        const effectiveOwnLocLower = deptIsCommon ? userLocLower : deptLocLower;
+        const locNames =
+          cfg.locationScope === "SPECIFIC_LOCATIONS"
+            ? cfg.allowedLocations.map((l) => normalizeLocationName(l).toLowerCase())
+            : cfg.locationScope === "OWN_LOCATION"
+            ? [effectiveOwnLocLower]
+            : [];
+
+        if (cfg.locationScope === "ALL_LOCATIONS") {
+          allLocationsAccess = true;
+        } else {
+          locNames.forEach((l) => allowedLocSet.add(l));
+        }
+
+        accessRules.push({
+          deptScope: cfg.scope,
+          deptNames,
+          locScope: cfg.locationScope,
+          locNames,
+        });
       }
-      if (cfg.scope === "ALL_DEPARTMENTS") {
-        allDepartmentsAccess = true;
-      } else if (dept.name) {
-        allowedDeptSet.add(dept.name);
-      }
-
-      if (cfg.locationScope === "ALL_LOCATIONS") {
-        allLocationsAccess = true;
-      } else {
-        allowedLocSet.add(deptLoc);
-      }
-
-      accessRules.push({
-        deptNameLower,
-        deptLocLower,
-        deptScope: cfg.scope,
-        locScope: cfg.locationScope,
-      });
     }
   }
 
@@ -285,8 +404,10 @@ export function computeUserPermissions(user, departments = []) {
     const empLoc = normalizeLocationName(emp.location).toLowerCase();
 
     return accessRules.some((rule) => {
-      const deptMatch = rule.deptScope === "ALL_DEPARTMENTS" || rule.deptNameLower === empDept;
-      const locMatch = rule.locScope === "ALL_LOCATIONS" || rule.deptLocLower === empLoc;
+      const deptMatch =
+        rule.deptScope === "ALL_DEPARTMENTS" || rule.deptNames.includes(empDept);
+      const locMatch =
+        rule.locScope === "ALL_LOCATIONS" || rule.locNames.includes(empLoc);
       return deptMatch && locMatch;
     });
   };

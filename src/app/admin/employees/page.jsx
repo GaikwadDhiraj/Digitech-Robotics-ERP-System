@@ -5,7 +5,14 @@ import DashboardShell from "@/components/DashboardShell";
 import Pagination from "@/components/Pagination";
 import MonthlyAttendanceCalendar from "@/components/MonthlyAttendanceCalendar";
 import AttendanceCsvExportModal from "@/components/AttendanceCsvExportModal";
-import { DEFAULT_LOCATION_NAME, normalizeLocationName } from "@/lib/permissions";
+import UserPermissionsModal from "@/components/UserPermissionsModal";
+import {
+  ADMIN_EMAIL,
+  DEFAULT_LOCATION_NAME,
+  normalizeLocationName,
+  isAllLocationsValue,
+  countEnabledUserPermissions,
+} from "@/lib/permissions";
 import { useAuth } from "@/context/AuthContext";
 import {
   User,
@@ -43,11 +50,13 @@ import {
   Download,
   ExternalLink,
   FileText,
+  KeyRound,
 } from "lucide-react";
 
 export default function AdminEmployeesPage() {
-  const { employees, refreshUsers, isRealAdmin, can, canAccessEmployee } = useAuth();
+  const { employees, refreshUsers, refreshDepartments, isRealAdmin, can, canAccessEmployee } = useAuth();
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [permissionsUser, setPermissionsUser] = useState(null);
   const [employeeList, setEmployeeList] = useState([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedLocation, setSelectedLocation] = useState("ALL");
@@ -122,13 +131,19 @@ export default function AdminEmployeesPage() {
       .catch((err) => console.error("Error loading departments/locations:", err));
   }, []);
 
-  // Unique designations & locations for filter dropdowns
+  // Unique designations & locations for filter dropdowns (exclude meta "All Locations" from concrete branch list)
   const uniqueLocations = Array.from(
     new Set([
       DEFAULT_LOCATION_NAME,
-      ...locationsList.map((l) => normalizeLocationName(l.name)),
-      ...departmentsList.map((d) => normalizeLocationName(d.location)),
-      ...employeeList.map((e) => normalizeLocationName(e.location)),
+      ...locationsList
+        .map((l) => normalizeLocationName(l.name))
+        .filter((n) => !isAllLocationsValue(n)),
+      ...departmentsList
+        .map((d) => normalizeLocationName(d.location))
+        .filter((n) => !isAllLocationsValue(n)),
+      ...employeeList
+        .map((e) => normalizeLocationName(e.location))
+        .filter((n) => !isAllLocationsValue(n)),
     ])
   );
 
@@ -143,7 +158,8 @@ export default function AdminEmployeesPage() {
         : departmentsList.filter(
             (d) =>
               normalizeLocationName(d.location).toLowerCase() ===
-              selectedLocation.trim().toLowerCase()
+                selectedLocation.trim().toLowerCase() ||
+              isAllLocationsValue(d.location)
           )
       ).map((d) => d.name)
     )
@@ -591,9 +607,17 @@ export default function AdminEmployeesPage() {
                                 </span>
                                 {emp.role === "ADMIN" && (
                                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-850 border border-rose-300 flex items-center gap-1 shadow-2xs">
-                                    <ShieldCheck className="w-3 h-3 text-rose-700" /> Admin
+                                    <ShieldCheck className="w-3 h-3 text-rose-700" />
+                                    {emp.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase() ? "Super Admin" : "Admin"}
                                   </span>
                                 )}
+                                {emp.email?.toLowerCase() !== ADMIN_EMAIL.toLowerCase() &&
+                                  countEnabledUserPermissions(emp.customPermissions) > 0 && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1">
+                                      <KeyRound className="w-2.5 h-2.5" />
+                                      Custom Access ({countEnabledUserPermissions(emp.customPermissions)})
+                                    </span>
+                                  )}
                               </div>
                               <div className="text-[11px] font-mono text-slate-400 flex items-center flex-wrap gap-1.5 mt-0.5">
                                 <span className="bg-slate-100 px-1.5 py-0.2 rounded font-medium">{emp.employeeId}</span>
@@ -695,6 +719,17 @@ export default function AdminEmployeesPage() {
                                 className="p-1.5 text-slate-500 hover:text-purple-600 hover:bg-purple-50 rounded-lg transition cursor-pointer"
                               >
                                 <CalendarDays className="w-4 h-4" />
+                              </button>
+                            )}
+
+                            {/* Grant Custom Location / Task Access (Super Admin Only) */}
+                            {isRealAdmin && emp.email?.toLowerCase() !== ADMIN_EMAIL.toLowerCase() && (
+                              <button
+                                onClick={() => setPermissionsUser(emp)}
+                                title="Configure Individual Access & Location Permissions"
+                                className="p-1.5 text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
+                              >
+                                <KeyRound className="w-4 h-4" />
                               </button>
                             )}
 
@@ -926,12 +961,16 @@ export default function AdminEmployeesPage() {
                             (d) =>
                               d.name !== "Admin Department" &&
                               d.name !== "Administration" &&
-                              normalizeLocationName(d.location).toLowerCase() ===
-                                normalizeLocationName(formData.location).toLowerCase()
+                              (normalizeLocationName(d.location).toLowerCase() ===
+                                normalizeLocationName(formData.location).toLowerCase() ||
+                                isAllLocationsValue(d.location))
+                          );
+                          const uniqueLocDepts = Array.from(
+                            new Map(locDepts.map((d) => [d.name, d])).values()
                           );
                           const displayDepts =
-                            locDepts.length > 0
-                              ? locDepts
+                            uniqueLocDepts.length > 0
+                              ? uniqueLocDepts
                               : Array.from(
                                   new Map(
                                     departmentsList
@@ -941,7 +980,7 @@ export default function AdminEmployeesPage() {
                                 );
                           return displayDepts.map((d) => (
                             <option key={d.id} value={d.name}>
-                              {d.name} ({d.code})
+                              {d.name} ({d.code}){isAllLocationsValue(d.location) ? " • Common" : ""}
                             </option>
                           ));
                         })()}
@@ -1746,6 +1785,25 @@ export default function AdminEmployeesPage() {
           departments={departmentsList}
           locations={locationsList}
         />
+
+        {/* MODAL 6: Individual Admin / Manager Access Permissions (Super Admin Only) */}
+        {permissionsUser && (
+          <UserPermissionsModal
+            employee={permissionsUser}
+            departments={departmentsList}
+            locations={locationsList}
+            onClose={() => setPermissionsUser(null)}
+            onSaved={(updatedEmp) => {
+              setNotification({
+                type: "success",
+                message: `Custom location & task permissions saved for ${updatedEmp.name}.`,
+              });
+              setPermissionsUser(null);
+              refreshUsers();
+              refreshDepartments?.();
+            }}
+          />
+        )}
       </div>
     </DashboardShell>
   );

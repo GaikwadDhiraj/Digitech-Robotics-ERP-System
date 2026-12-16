@@ -5,6 +5,8 @@ import {
   countEnabledPermissions,
   normalizeDeptPermissions,
   DEFAULT_LOCATION_NAME,
+  ALL_LOCATIONS_VALUE,
+  isAllLocationsValue,
   normalizeLocationName,
 } from "@/lib/permissions";
 import { KeyRound, MapPin } from "lucide-react";
@@ -101,8 +103,12 @@ export default function AdminOrganizationPage() {
   const locationOptions = Array.from(
     new Set([
       DEFAULT_LOCATION_NAME,
-      ...officeLocations.map((l) => normalizeLocationName(l.name)),
-      ...departments.map((d) => normalizeLocationName(d.location)),
+      ...officeLocations
+        .map((l) => normalizeLocationName(l.name))
+        .filter((n) => !isAllLocationsValue(n)),
+      ...departments
+        .map((d) => normalizeLocationName(d.location))
+        .filter((n) => !isAllLocationsValue(n)),
     ])
   );
 
@@ -233,9 +239,10 @@ export default function AdminOrganizationPage() {
   };
 
   const matchesDeptAndLocation = (emp, dept) => {
+    const deptIsCommon = isAllLocationsValue(dept.location);
     const empLoc = normalizeLocationName(emp.location).toLowerCase();
     const deptLoc = normalizeLocationName(dept.location).toLowerCase();
-    if (empLoc !== deptLoc) return false;
+    if (!deptIsCommon && empLoc !== deptLoc) return false;
     return (
       emp.department?.toLowerCase() === dept.name?.toLowerCase() ||
       (dept.name === "Admin Department" &&
@@ -247,7 +254,10 @@ export default function AdminOrganizationPage() {
     const dLoc = normalizeLocationName(d.location);
     const matchesLoc =
       selectedLocation === "ALL" ||
-      dLoc.toLowerCase() === selectedLocation.trim().toLowerCase();
+      (selectedLocation === ALL_LOCATIONS_VALUE
+        ? isAllLocationsValue(dLoc)
+        : dLoc.toLowerCase() === selectedLocation.trim().toLowerCase() ||
+          isAllLocationsValue(dLoc));
     const q = searchTerm.toLowerCase();
     const matchesSearch =
       d.name?.toLowerCase().includes(q) ||
@@ -435,9 +445,23 @@ export default function AdminOrganizationPage() {
             >
               All Locations ({departments.length})
             </button>
+            <button
+              type="button"
+              onClick={() => setSelectedLocation(ALL_LOCATIONS_VALUE)}
+              className={`px-3 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                selectedLocation === ALL_LOCATIONS_VALUE
+                  ? "bg-purple-700 text-white shadow-xs"
+                  : "bg-purple-50 text-purple-800 border border-purple-200 hover:bg-purple-100"
+              }`}
+            >
+              Common / All Locations (
+              {departments.filter((d) => isAllLocationsValue(d.location)).length})
+            </button>
             {locationOptions.map((loc) => {
               const locDeptCount = departments.filter(
-                (d) => normalizeLocationName(d.location).toLowerCase() === loc.toLowerCase()
+                (d) =>
+                  normalizeLocationName(d.location).toLowerCase() === loc.toLowerCase() ||
+                  isAllLocationsValue(d.location)
               ).length;
               return (
                 <button
@@ -782,6 +806,9 @@ export default function AdminOrganizationPage() {
                   onChange={(e) => setFormData({ ...formData, location: e.target.value })}
                   className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-600"
                 >
+                  <option value={ALL_LOCATIONS_VALUE}>
+                    All Locations (Common Across Branches)
+                  </option>
                   {locationOptions.map((loc) => (
                     <option key={loc} value={loc}>
                       {loc}
@@ -1054,6 +1081,7 @@ export default function AdminOrganizationPage() {
         <DepartmentPermissionsModal
           department={permissionsDept}
           employees={employees || []}
+          locations={officeLocations}
           onClose={() => setPermissionsDept(null)}
           onSaved={(updatedDept) => {
             setNotification({

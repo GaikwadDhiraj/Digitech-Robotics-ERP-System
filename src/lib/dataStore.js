@@ -6,7 +6,9 @@ import {
 } from "./notifications.js";
 import {
   normalizeDeptPermissions,
+  normalizeUserPermissions,
   DEFAULT_LOCATION_NAME,
+  ALL_LOCATIONS_VALUE,
   normalizeLocationName,
 } from "./permissions.js";
 
@@ -154,7 +156,8 @@ const defaultLocations = [
 
 // Default Departments for the organization
 const defaultDepartments = [
-  { id: "dept-admin", name: "Admin Department", code: "ADM", location: DEFAULT_LOCATION_NAME, description: "Executive administration, management, and system governance.", headName: "Dhiraj Gaikwad" },
+  { id: "dept-admin", name: "Admin Department", code: "ADM", location: ALL_LOCATIONS_VALUE, description: "Executive administration, management, and system governance.", headName: "Dhiraj Gaikwad" },
+  { id: "dept-manager", name: "Manager", code: "MGR", location: ALL_LOCATIONS_VALUE, description: "Cross-branch & branch leadership overseeing operations, staff, and attendance.", headName: "" },
   { id: "dept-1", name: "Robotics Engineering", code: "ROB-ENG", location: DEFAULT_LOCATION_NAME, description: "Design, prototyping, and assembly of robotic systems.", headName: "Dhiraj Gaikwad" },
   { id: "dept-2", name: "Industrial Automation", code: "IND-AUTO", location: DEFAULT_LOCATION_NAME, description: "PLC programming, SCADA, and factory automated cells.", headName: "Automation Lead" },
   { id: "dept-3", name: "Software Development", code: "SFT-DEV", location: DEFAULT_LOCATION_NAME, description: "Cloud software, ERP, firmware, and AI algorithms.", headName: "Software Lead" },
@@ -253,16 +256,22 @@ if (!globalMemory.__ERP_CALENDAR_SETTING__) {
   };
 }
 
-// Helper to check if Prisma has a working database connection
+// Helper to check if Prisma has a working database connection (cached 30s to avoid extra SELECT 1 round-trips)
 async function isPrismaAvailable() {
   const url = process.env.DATABASE_URL;
   if (!url || url.includes("YOUR_PASSWORD") || url.includes("ep-sample-pooler")) {
     return false;
   }
+  const now = Date.now();
+  if (globalMemory.__ERP_PRISMA_OK_AT__ && now - globalMemory.__ERP_PRISMA_OK_AT__ < 30000) {
+    return true;
+  }
   try {
     await prisma.$queryRaw`SELECT 1`;
+    globalMemory.__ERP_PRISMA_OK_AT__ = now;
     return true;
   } catch (err) {
+    globalMemory.__ERP_PRISMA_OK_AT__ = 0;
     return false;
   }
 }
@@ -418,6 +427,7 @@ export const dataStore = {
       delete updatePayload.designation;
       delete updatePayload.employeeId;
       delete updatePayload.biometricId;
+      delete updatePayload.customPermissions;
 
       const existing = await this.getEmployeeById(id);
       if (existing?.bankDetailsLocked) {
@@ -439,6 +449,9 @@ export const dataStore = {
       }
       if (updatePayload.location !== undefined) {
         updatePayload.location = normalizeLocationName(updatePayload.location);
+      }
+      if (updatePayload.customPermissions !== undefined) {
+        updatePayload.customPermissions = normalizeUserPermissions(updatePayload.customPermissions);
       }
     }
 
@@ -516,18 +529,19 @@ export const dataStore = {
 
     if (await isPrismaAvailable()) {
       try {
-        const approvedClaims = await prisma.compOffRequest.findMany({
-          where: { userId, status: "APPROVED" },
-          orderBy: { date: "asc" },
-        });
-
-        const approvedLeaves = await prisma.leaveRequest.findMany({
-          where: {
-            userId,
-            status: "APPROVED",
-            OR: [{ leaveType: "Compensatory Off" }, { leaveType: "Comp Off" }],
-          },
-        });
+        const [approvedClaims, approvedLeaves] = await Promise.all([
+          prisma.compOffRequest.findMany({
+            where: { userId, status: "APPROVED" },
+            orderBy: { date: "asc" },
+          }),
+          prisma.leaveRequest.findMany({
+            where: {
+              userId,
+              status: "APPROVED",
+              OR: [{ leaveType: "Compensatory Off" }, { leaveType: "Comp Off" }],
+            },
+          }),
+        ]);
 
         const totalUsedDays = approvedLeaves.reduce((sum, l) => sum + (l.daysCount || 0), 0);
 
@@ -926,37 +940,40 @@ export const dataStore = {
   },
 
   async getEmployeeBalances(userId, year = 2026) {
-    // Recalculate Comp-Off balance against 60-day validity window
-    const compOffInfo = await this.calculateCompOffBalanceForUser(userId, year);
-
     if (await isPrismaAvailable()) {
       try {
-        const policies = await prisma.leaveTypePolicy.findMany();
-        for (const p of policies) {
-          await prisma.leaveBalance.upsert({
-            where: {
-              userId_year_leaveType: {
-                userId,
-                year,
-                leaveType: p.name,
-              },
-            },
-            update: {},
-            create: {
-              userId,
-              year,
-              leaveType: p.name,
-              allocatedDays: p.defaultDaysPerYear,
-              usedDays: 0,
-              remainingDays: p.defaultDaysPerYear,
-            },
-          }).catch(() => {});
-        }
+        const [compOffInfo, policies, existingBalances] = await Promise.all([
+          this.calculateCompOffBalanceForUser(userId, year),
+          prisma.leaveTypePolicy.findMany(),
+          prisma.leaveBalance.findMany({
+            where: { userId, year },
+            orderBy: { leaveType: "asc" },
+          }),
+        ]);
 
-        const dbBalances = await prisma.leaveBalance.findMany({
-          where: { userId, year },
-          orderBy: { leaveType: "asc" },
-        });
+        const existingSet = new Set(existingBalances.map((b) => b.leaveType));
+        const missingRows = policies
+          .filter((p) => !existingSet.has(p.name))
+          .map((p) => ({
+            userId,
+            year,
+            leaveType: p.name,
+            allocatedDays: p.defaultDaysPerYear,
+            usedDays: 0,
+            remainingDays: p.defaultDaysPerYear,
+          }));
+
+        let dbBalances = existingBalances;
+        if (missingRows.length > 0) {
+          await prisma.leaveBalance.createMany({
+            data: missingRows,
+            skipDuplicates: true,
+          }).catch(() => {});
+          dbBalances = await prisma.leaveBalance.findMany({
+            where: { userId, year },
+            orderBy: { leaveType: "asc" },
+          });
+        }
 
         if (dbBalances && dbBalances.length > 0) {
           return dbBalances.map((bal) => {
@@ -975,6 +992,8 @@ export const dataStore = {
         console.warn("Prisma getEmployeeBalances fallback:", err.message);
       }
     }
+
+    const compOffInfo = await this.calculateCompOffBalanceForUser(userId, year);
 
     let balances = (globalMemory.__ERP_BALANCES__ || []).filter(
       (b) => b.userId === userId && b.year === year
@@ -1029,6 +1048,7 @@ export const dataStore = {
                 employeeId: true,
                 name: true,
                 email: true,
+                location: true,
                 department: true,
                 designation: true,
                 avatarUrl: true,
@@ -1115,6 +1135,7 @@ export const dataStore = {
                 employeeId: true,
                 name: true,
                 email: true,
+                location: true,
                 department: true,
                 designation: true,
                 avatarUrl: true,
@@ -1522,19 +1543,37 @@ export const dataStore = {
           depts = await prisma.department.findMany({
             orderBy: { createdAt: "asc" },
           });
-        } else if (!depts.some((d) => d.code === "ADM" || d.name === "Admin Department" || d.name === "Administration")) {
-          await prisma.department.create({
-            data: {
-              name: "Admin Department",
-              code: "ADM",
-              location: DEFAULT_LOCATION_NAME,
-              description: "Executive administration, management, and system governance.",
-              headName: "Dhiraj Gaikwad",
-            },
-          }).catch(() => {});
-          depts = await prisma.department.findMany({
-            orderBy: { createdAt: "asc" },
-          });
+        } else {
+          let seeded = false;
+          if (!depts.some((d) => d.code === "ADM" || d.name === "Admin Department" || d.name === "Administration")) {
+            await prisma.department.create({
+              data: {
+                name: "Admin Department",
+                code: "ADM",
+                location: ALL_LOCATIONS_VALUE,
+                description: "Executive administration, management, and system governance.",
+                headName: "Dhiraj Gaikwad",
+              },
+            }).catch(() => {});
+            seeded = true;
+          }
+          if (!depts.some((d) => d.name === "Manager" || d.code === "MGR")) {
+            await prisma.department.create({
+              data: {
+                name: "Manager",
+                code: "MGR",
+                location: ALL_LOCATIONS_VALUE,
+                description: "Cross-branch & branch leadership overseeing operations, staff, and attendance.",
+                headName: "",
+              },
+            }).catch(() => {});
+            seeded = true;
+          }
+          if (seeded) {
+            depts = await prisma.department.findMany({
+              orderBy: { createdAt: "asc" },
+            });
+          }
         }
         return depts.map((d) => ({
           ...d,
@@ -1790,6 +1829,7 @@ export const dataStore = {
                 employeeId: true,
                 name: true,
                 email: true,
+                location: true,
                 department: true,
                 designation: true,
                 avatarUrl: true,
@@ -2035,6 +2075,11 @@ export const dataStore = {
           const m = parseInt(month, 10); // 1-12
           const start = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0));
           const end = new Date(Date.UTC(y, m, 0, 23, 59, 59));
+          where.date = { gte: start, lte: end };
+        } else if (year) {
+          const y = parseInt(year, 10);
+          const start = new Date(Date.UTC(y, 0, 1, 0, 0, 0));
+          const end = new Date(Date.UTC(y, 11, 31, 23, 59, 59));
           where.date = { gte: start, lte: end };
         }
         const rows = await prisma.attendanceRecord.findMany({
