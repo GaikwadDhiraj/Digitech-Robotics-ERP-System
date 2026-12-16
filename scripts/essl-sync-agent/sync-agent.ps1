@@ -59,7 +59,7 @@ function Send-PunchesToErp($erpUrl, $apiKey, $punches) {
     }
 }
 
-function Fetch-PunchesFromMssql($dbCfg, $lastSyncTime) {
+function Fetch-PunchesFromMssql($dbCfg, $lastSyncTime, $locationName) {
     $server = if ($dbCfg.server) { $dbCfg.server } else { ".\SQLEXPRESS" }
     $dbName = if ($dbCfg.databaseName) { $dbCfg.databaseName } else { "etimetracklite1" }
     $user = $dbCfg.user
@@ -119,11 +119,13 @@ function Fetch-PunchesFromMssql($dbCfg, $lastSyncTime) {
             }
 
             $dateStr = $logDate.ToString("yyyy-MM-dd HH:mm:ss")
-            $punches.Add(@{
+            $punchObj = @{
                 employeeId = $empId
                 punchTime  = $dateStr
                 direction  = $direction
-            }) | Out-Null
+            }
+            if ($locationName) { $punchObj.location = $locationName }
+            $punches.Add($punchObj) | Out-Null
 
             if ($dateStr -gt $maxTime) {
                 $maxTime = $dateStr
@@ -141,7 +143,7 @@ function Fetch-PunchesFromMssql($dbCfg, $lastSyncTime) {
     return @{ Punches = $punches; MaxTime = $maxTime }
 }
 
-function Fetch-PunchesFromAccess($dbCfg, $lastSyncTime) {
+function Fetch-PunchesFromAccess($dbCfg, $lastSyncTime, $locationName) {
     $mdbPath = if ($dbCfg.accessMdbPath) { $dbCfg.accessMdbPath } else { "C:\Program Files (x86)\essl\eTimeTrackLite\eTimeTrackLite1.mdb" }
     $punches = New-Object System.Collections.ArrayList
     $maxTime = $lastSyncTime
@@ -229,11 +231,13 @@ function Fetch-PunchesFromAccess($dbCfg, $lastSyncTime) {
             }
 
             $dateStr = $logDate.ToString("yyyy-MM-dd HH:mm:ss")
-            $punches.Add(@{
+            $punchObj = @{
                 employeeId = $empId
                 punchTime  = $dateStr
                 direction  = $direction
-            }) | Out-Null
+            }
+            if ($locationName) { $punchObj.location = $locationName }
+            $punches.Add($punchObj) | Out-Null
 
             if ($dateStr -gt $maxTime) {
                 $maxTime = $dateStr
@@ -263,8 +267,10 @@ Write-Host "==================================================================" 
 $config = Load-Config
 $dbType = if ($config.database.type) { $config.database.type.ToLower() } else { "mssql" }
 $interval = if ($config.syncIntervalSeconds) { [int]$config.syncIntervalSeconds } else { 60 }
+$locationName = if ($config.location) { $config.location.ToString().Trim() } else { "SB Road Office" }
 
 Write-Host "• ERP Target Endpoint : $($config.erpUrl)"
+Write-Host "• Office Location     : $locationName"
 Write-Host "• Sync Interval       : $interval seconds"
 Write-Host "• Database Engine     : $($dbType.ToUpper())"
 Write-Host "------------------------------------------------------------------"
@@ -273,10 +279,10 @@ Write-Host "Agent is running. Press Ctrl+C to stop.`n" -ForegroundColor Gray
 while ($true) {
     $lastSync = Get-LastSyncTime
     $result = if ($dbType -eq "access") {
-        Fetch-PunchesFromAccess $config.database $lastSync
+        Fetch-PunchesFromAccess $config.database $lastSync $locationName
     }
     else {
-        Fetch-PunchesFromMssql $config.database $lastSync
+        Fetch-PunchesFromMssql $config.database $lastSync $locationName
     }
 
     $punches = $result.Punches

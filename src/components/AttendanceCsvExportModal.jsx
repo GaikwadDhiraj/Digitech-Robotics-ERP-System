@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from "react";
 import { Download, X, CalendarDays, FileSpreadsheet, CheckCircle, AlertCircle } from "lucide-react";
+import { DEFAULT_LOCATION_NAME, normalizeLocationName } from "@/lib/permissions";
 
 const MONTHS = [
   { value: 0, label: "January", short: "Jan" },
@@ -31,10 +32,12 @@ export default function AttendanceCsvExportModal({
   onClose,
   employees = [],
   departments = [],
+  locations = [],
 }) {
   const now = new Date();
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth());
+  const [selectedLocation, setSelectedLocation] = useState("ALL");
   const [selectedDept, setSelectedDept] = useState("ALL");
   const [includeInactive, setIncludeInactive] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -54,6 +57,14 @@ export default function AttendanceCsvExportModal({
     return list;
   }, [employees]);
 
+  const locationOptions = useMemo(() => {
+    const names = new Set([DEFAULT_LOCATION_NAME]);
+    locations.forEach((l) => l?.name && names.add(normalizeLocationName(l.name)));
+    departments.forEach((d) => d?.location && names.add(normalizeLocationName(d.location)));
+    employees.forEach((e) => e?.location && names.add(normalizeLocationName(e.location)));
+    return Array.from(names).sort();
+  }, [locations, departments, employees]);
+
   const deptOptions = useMemo(() => {
     const names = new Set();
     departments.forEach((d) => d?.name && names.add(d.name));
@@ -64,12 +75,17 @@ export default function AttendanceCsvExportModal({
   const targetEmployees = useMemo(() => {
     return employees.filter((emp) => {
       if (!includeInactive && emp.status !== "ACTIVE") return false;
+      if (selectedLocation !== "ALL") {
+        if (normalizeLocationName(emp.location).toLowerCase() !== selectedLocation.trim().toLowerCase()) {
+          return false;
+        }
+      }
       if (selectedDept !== "ALL") {
         return (emp.department || "").trim().toLowerCase() === selectedDept.trim().toLowerCase();
       }
       return true;
     });
-  }, [employees, selectedDept, includeInactive]);
+  }, [employees, selectedLocation, selectedDept, includeInactive]);
 
   const handleExport = async () => {
     if (targetEmployees.length === 0) {
@@ -135,6 +151,7 @@ export default function AttendanceCsvExportModal({
         "Employee ID",
         "eTimeTrack ID",
         "Employee Name",
+        "Office Location",
         "Department",
         "Designation",
         "Account Status",
@@ -269,6 +286,7 @@ export default function AttendanceCsvExportModal({
           emp.employeeId || "",
           emp.biometricId || "",
           emp.name || "",
+          normalizeLocationName(emp.location),
           emp.department || "",
           emp.designation || "",
           emp.status || "ACTIVE",
@@ -294,12 +312,14 @@ export default function AttendanceCsvExportModal({
       const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
+      const safeLoc =
+        selectedLocation === "ALL" ? "All_Locations" : selectedLocation.replace(/[^a-zA-Z0-9]+/g, "_");
       const safeDept =
         selectedDept === "ALL" ? "All_Depts" : selectedDept.replace(/[^a-zA-Z0-9]+/g, "_");
       link.href = url;
       link.setAttribute(
         "download",
-        `Digitech_Attendance_${MONTHS[selectedMonth].short}_${selectedYear}_${safeDept}.csv`
+        `Digitech_Attendance_${MONTHS[selectedMonth].short}_${selectedYear}_${safeLoc}_${safeDept}.csv`
       );
       document.body.appendChild(link);
       link.click();
@@ -405,22 +425,42 @@ export default function AttendanceCsvExportModal({
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-              Department Filter
-            </label>
-            <select
-              value={selectedDept}
-              onChange={(e) => setSelectedDept(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-800 focus:outline-none focus:border-emerald-600"
-            >
-              <option value="ALL">All Accessible Employees ({employees.length})</option>
-              {deptOptions.map((deptName) => (
-                <option key={deptName} value={deptName}>
-                  {deptName}
-                </option>
-              ))}
-            </select>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                Office Location / City
+              </label>
+              <select
+                value={selectedLocation}
+                onChange={(e) => setSelectedLocation(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-800 focus:outline-none focus:border-emerald-600"
+              >
+                <option value="ALL">All Locations ({locationOptions.length})</option>
+                {locationOptions.map((locName) => (
+                  <option key={locName} value={locName}>
+                    {locName}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                Department Filter
+              </label>
+              <select
+                value={selectedDept}
+                onChange={(e) => setSelectedDept(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-800 focus:outline-none focus:border-emerald-600"
+              >
+                <option value="ALL">All Accessible Employees ({employees.length})</option>
+                {deptOptions.map((deptName) => (
+                  <option key={deptName} value={deptName}>
+                    {deptName}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <label className="flex items-center gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">

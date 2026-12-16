@@ -1,6 +1,7 @@
 {
   "erpUrl": "https://digitech-robotics-erp-system.vercel.app/api/biometric/sync",
   "apiKey": "digitech-essl-secret-key-2026",
+  "location": "SB Road Office",
   "syncIntervalSeconds": 60,
   "database": {
     "type": "access",

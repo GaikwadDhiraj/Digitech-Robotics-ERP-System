@@ -4,7 +4,11 @@ import {
   notifyUser,
   ensureTomorrowHolidayNotifications,
 } from "./notifications.js";
-import { normalizeDeptPermissions } from "./permissions.js";
+import {
+  normalizeDeptPermissions,
+  DEFAULT_LOCATION_NAME,
+  normalizeLocationName,
+} from "./permissions.js";
 
 // Default leave policies for the year (1 Jan - 31 Dec)
 const defaultLeavePolicies = [
@@ -143,14 +147,19 @@ function getStandardNationalHolidays(year = 2026) {
 // Fixed Holidays default seed list for 2026
 const fixedHolidays = getStandardNationalHolidays(2026);
 
+// Default Office Locations
+const defaultLocations = [
+  { id: "loc-sb-road", name: DEFAULT_LOCATION_NAME, city: "Pune", address: "SB Road Office" },
+];
+
 // Default Departments for the organization
 const defaultDepartments = [
-  { id: "dept-admin", name: "Admin Department", code: "ADM", description: "Executive administration, management, and system governance.", headName: "Dhiraj Gaikwad" },
-  { id: "dept-1", name: "Robotics Engineering", code: "ROB-ENG", description: "Design, prototyping, and assembly of robotic systems.", headName: "Dhiraj Gaikwad" },
-  { id: "dept-2", name: "Industrial Automation", code: "IND-AUTO", description: "PLC programming, SCADA, and factory automated cells.", headName: "Automation Lead" },
-  { id: "dept-3", name: "Software Development", code: "SFT-DEV", description: "Cloud software, ERP, firmware, and AI algorithms.", headName: "Software Lead" },
-  { id: "dept-4", name: "Operations & HR", code: "OPS-HR", description: "Human resources, workplace administration, and compliance.", headName: "Operations Head" },
-  { id: "dept-5", name: "Research & Development", code: "RND-DEPT", description: "Next-gen autonomous mobile robots and computer vision.", headName: "R&D Lead" },
+  { id: "dept-admin", name: "Admin Department", code: "ADM", location: DEFAULT_LOCATION_NAME, description: "Executive administration, management, and system governance.", headName: "Dhiraj Gaikwad" },
+  { id: "dept-1", name: "Robotics Engineering", code: "ROB-ENG", location: DEFAULT_LOCATION_NAME, description: "Design, prototyping, and assembly of robotic systems.", headName: "Dhiraj Gaikwad" },
+  { id: "dept-2", name: "Industrial Automation", code: "IND-AUTO", location: DEFAULT_LOCATION_NAME, description: "PLC programming, SCADA, and factory automated cells.", headName: "Automation Lead" },
+  { id: "dept-3", name: "Software Development", code: "SFT-DEV", location: DEFAULT_LOCATION_NAME, description: "Cloud software, ERP, firmware, and AI algorithms.", headName: "Software Lead" },
+  { id: "dept-4", name: "Operations & HR", code: "OPS-HR", location: DEFAULT_LOCATION_NAME, description: "Human resources, workplace administration, and compliance.", headName: "Operations Head" },
+  { id: "dept-5", name: "Research & Development", code: "RND-DEPT", location: DEFAULT_LOCATION_NAME, description: "Next-gen autonomous mobile robots and computer vision.", headName: "R&D Lead" },
 ];
 
 // Initial Admin Account
@@ -162,6 +171,7 @@ const initialEmployees = [
     email: "dvgaikwad333@gmail.com",
     personalEmail: "dvgaikwad333@gmail.com",
     phone: "+91 98765 43210",
+    location: DEFAULT_LOCATION_NAME,
     department: "Administration",
     designation: "Administrator / MD",
     role: "ADMIN",
@@ -227,6 +237,9 @@ if (!globalMemory.__ERP_HOLIDAYS__) {
 }
 if (!globalMemory.__ERP_DEPARTMENTS__) {
   globalMemory.__ERP_DEPARTMENTS__ = [...defaultDepartments];
+}
+if (!globalMemory.__ERP_LOCATIONS__) {
+  globalMemory.__ERP_LOCATIONS__ = [...defaultLocations];
 }
 if (!globalMemory.__ERP_COMP_OFFS__) {
   globalMemory.__ERP_COMP_OFFS__ = [];
@@ -319,6 +332,7 @@ export const dataStore = {
       email: data.email,
       personalEmail: data.personalEmail || "",
       phone: data.phone || "",
+      location: normalizeLocationName(data.location),
       department: data.department || "Robotics Engineering",
       designation: data.designation,
       role: data.role || "EMPLOYEE",
@@ -400,6 +414,7 @@ export const dataStore = {
       delete updatePayload.salary;
       delete updatePayload.role;
       delete updatePayload.department;
+      delete updatePayload.location;
       delete updatePayload.designation;
       delete updatePayload.employeeId;
       delete updatePayload.biometricId;
@@ -416,10 +431,15 @@ export const dataStore = {
         // First-time submission of bank details locks it automatically
         updatePayload.bankDetailsLocked = true;
       }
-    } else if (updatePayload.biometricId !== undefined) {
-      updatePayload.biometricId = updatePayload.biometricId
-        ? String(updatePayload.biometricId).trim()
-        : null;
+    } else {
+      if (updatePayload.biometricId !== undefined) {
+        updatePayload.biometricId = updatePayload.biometricId
+          ? String(updatePayload.biometricId).trim()
+          : null;
+      }
+      if (updatePayload.location !== undefined) {
+        updatePayload.location = normalizeLocationName(updatePayload.location);
+      }
     }
 
     if (await isPrismaAvailable()) {
@@ -1493,6 +1513,7 @@ export const dataStore = {
               data: {
                 name: d.name,
                 code: d.code,
+                location: d.location || DEFAULT_LOCATION_NAME,
                 description: d.description,
                 headName: d.headName,
               },
@@ -1506,6 +1527,7 @@ export const dataStore = {
             data: {
               name: "Admin Department",
               code: "ADM",
+              location: DEFAULT_LOCATION_NAME,
               description: "Executive administration, management, and system governance.",
               headName: "Dhiraj Gaikwad",
             },
@@ -1516,6 +1538,7 @@ export const dataStore = {
         }
         return depts.map((d) => ({
           ...d,
+          location: normalizeLocationName(d.location),
           permissions: normalizeDeptPermissions(d.permissions),
         }));
       } catch (err) {
@@ -1524,6 +1547,7 @@ export const dataStore = {
     }
     return globalMemory.__ERP_DEPARTMENTS__.map((d) => ({
       ...d,
+      location: normalizeLocationName(d.location),
       permissions: normalizeDeptPermissions(d.permissions),
     }));
   },
@@ -1534,21 +1558,35 @@ export const dataStore = {
         const d = await prisma.department.findUnique({
           where: { id },
         });
-        return d ? { ...d, permissions: normalizeDeptPermissions(d.permissions) } : null;
+        return d
+          ? {
+              ...d,
+              location: normalizeLocationName(d.location),
+              permissions: normalizeDeptPermissions(d.permissions),
+            }
+          : null;
       } catch (err) {
         console.warn("Prisma fallback:", err.message);
       }
     }
     const found = globalMemory.__ERP_DEPARTMENTS__.find((d) => d.id === id);
-    return found ? { ...found, permissions: normalizeDeptPermissions(found.permissions) } : null;
+    return found
+      ? {
+          ...found,
+          location: normalizeLocationName(found.location),
+          permissions: normalizeDeptPermissions(found.permissions),
+        }
+      : null;
   },
 
   async createDepartment(data) {
     const normalizedPerms = normalizeDeptPermissions(data.permissions);
+    const deptLocation = normalizeLocationName(data.location);
     const newDept = {
       id: "dept-" + Date.now(),
       name: data.name,
       code: (data.code || data.name.substring(0, 4)).toUpperCase().trim(),
+      location: deptLocation,
       description: data.description || "",
       headName: data.headName || "",
       permissions: normalizedPerms,
@@ -1562,6 +1600,7 @@ export const dataStore = {
           data: {
             name: newDept.name,
             code: newDept.code,
+            location: deptLocation,
             description: newDept.description,
             headName: newDept.headName,
             permissions: normalizedPerms,
@@ -1569,6 +1608,7 @@ export const dataStore = {
         });
         return {
           ...created,
+          location: normalizeLocationName(created.location),
           permissions: normalizeDeptPermissions(created.permissions),
         };
       } catch (err) {
@@ -1584,6 +1624,7 @@ export const dataStore = {
     const updatePayload = {
       ...(data.name !== undefined ? { name: data.name } : {}),
       ...(data.code !== undefined ? { code: data.code.toUpperCase().trim() } : {}),
+      ...(data.location !== undefined ? { location: normalizeLocationName(data.location) } : {}),
       ...(data.description !== undefined ? { description: data.description } : {}),
       ...(data.headName !== undefined ? { headName: data.headName } : {}),
       ...(data.permissions !== undefined
@@ -1599,6 +1640,7 @@ export const dataStore = {
         });
         return {
           ...updated,
+          location: normalizeLocationName(updated.location),
           permissions: normalizeDeptPermissions(updated.permissions),
         };
       } catch (err) {
@@ -1630,6 +1672,105 @@ export const dataStore = {
     if (index === -1) return false;
     globalMemory.__ERP_DEPARTMENTS__.splice(index, 1);
     return true;
+  },
+
+  // OFFICE LOCATION METHODS
+  async getLocations() {
+    if (await isPrismaAvailable()) {
+      try {
+        let locs = await prisma.officeLocation.findMany({
+          orderBy: { createdAt: "asc" },
+        });
+        if (locs.length === 0) {
+          await prisma.officeLocation.create({
+            data: {
+              name: DEFAULT_LOCATION_NAME,
+              city: "Pune",
+              address: DEFAULT_LOCATION_NAME,
+            },
+          }).catch(() => {});
+          locs = await prisma.officeLocation.findMany({
+            orderBy: { createdAt: "asc" },
+          });
+        }
+        return locs;
+      } catch (err) {
+        console.warn("Prisma locations fallback:", err.message);
+      }
+    }
+    return globalMemory.__ERP_LOCATIONS__;
+  },
+
+  async createLocation(data) {
+    const cleanName = normalizeLocationName(data.name);
+    const newLoc = {
+      id: "loc-" + Date.now(),
+      name: cleanName,
+      city: (data.city || "").trim(),
+      address: (data.address || "").trim(),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (await isPrismaAvailable()) {
+      try {
+        const existing = await prisma.officeLocation.findFirst({
+          where: { name: { equals: cleanName, mode: "insensitive" } },
+        });
+        if (existing) {
+          return await prisma.officeLocation.update({
+            where: { id: existing.id },
+            data: {
+              city: newLoc.city || existing.city,
+              address: newLoc.address || existing.address,
+            },
+          });
+        }
+        return await prisma.officeLocation.create({
+          data: {
+            name: newLoc.name,
+            city: newLoc.city,
+            address: newLoc.address,
+          },
+        });
+      } catch (err) {
+        console.warn("Prisma create location fallback:", err.message);
+      }
+    }
+
+    const existingIdx = globalMemory.__ERP_LOCATIONS__.findIndex(
+      (l) => l.name.toLowerCase() === cleanName.toLowerCase()
+    );
+    if (existingIdx === -1) {
+      globalMemory.__ERP_LOCATIONS__.push(newLoc);
+      return newLoc;
+    }
+    return globalMemory.__ERP_LOCATIONS__[existingIdx];
+  },
+
+  async deleteLocation(id) {
+    if (await isPrismaAvailable()) {
+      try {
+        const loc = await prisma.officeLocation.findUnique({ where: { id } });
+        if (loc && loc.name.toLowerCase() === DEFAULT_LOCATION_NAME.toLowerCase()) {
+          throw new Error("Default SB Road Office location cannot be deleted.");
+        }
+        await prisma.officeLocation.delete({ where: { id } });
+        return true;
+      } catch (err) {
+        if (err.message.includes("SB Road Office")) throw err;
+        console.warn("Prisma delete location fallback:", err.message);
+      }
+    }
+    const idx = globalMemory.__ERP_LOCATIONS__.findIndex((l) => l.id === id);
+    if (idx !== -1) {
+      if (globalMemory.__ERP_LOCATIONS__[idx].name.toLowerCase() === DEFAULT_LOCATION_NAME.toLowerCase()) {
+        throw new Error("Default SB Road Office location cannot be deleted.");
+      }
+      globalMemory.__ERP_LOCATIONS__.splice(idx, 1);
+      return true;
+    }
+    return false;
   },
 
   // COMPENSATORY OFF (COMP OFF) METHODS
@@ -1939,21 +2080,44 @@ export const dataStore = {
     }
 
     // Helper to find employee:
-    // Priority 1: Admin-mapped eTimeTrack/Biometric ID (exact, then numeric)
-    // Priority 2: ERP employeeId / internal id / email (exact, then numeric)
-    const findEmployee = (rawId) => {
+    // Priority 1: Location + Biometric ID (when location provided by branch sync agent)
+    // Priority 2: Global Biometric ID (exact, then numeric equivalence)
+    // Priority 3: ERP employeeId / internal id / email / trailing sequence digits
+    const findEmployee = (rawId, rawLocation = null) => {
       if (rawId === undefined || rawId === null) return null;
       const rawTrimmed = String(rawId).trim();
       if (!rawTrimmed) return null;
       const strId = rawTrimmed.toUpperCase();
+      const locLower = rawLocation ? String(rawLocation).trim().toLowerCase() : null;
 
-      // 1a. Exact match on Admin-configured biometricId
+      // 1a. Exact match on location + biometricId
+      if (locLower) {
+        let locEmp = employees.find(
+          (e) =>
+            normalizeLocationName(e.location).toLowerCase() === locLower &&
+            e.biometricId &&
+            String(e.biometricId).trim().toUpperCase() === strId
+        );
+        if (locEmp) return locEmp;
+
+        if (/^\d+$/.test(rawTrimmed)) {
+          const rawNum = parseInt(rawTrimmed, 10);
+          locEmp = employees.find((e) => {
+            if (normalizeLocationName(e.location).toLowerCase() !== locLower) return false;
+            const bio = e.biometricId ? String(e.biometricId).trim() : "";
+            return /^\d+$/.test(bio) && parseInt(bio, 10) === rawNum;
+          });
+          if (locEmp) return locEmp;
+        }
+      }
+
+      // 2a. Exact match on Admin-configured biometricId
       let emp = employees.find(
         (e) => e.biometricId && String(e.biometricId).trim().toUpperCase() === strId
       );
       if (emp) return emp;
 
-      // 1b. Numeric equivalence match on biometricId (e.g. "005" === "5")
+      // 2b. Numeric equivalence match on biometricId (e.g. "005" === "5")
       if (/^\d+$/.test(rawTrimmed)) {
         const rawNum = parseInt(rawTrimmed, 10);
         emp = employees.find((e) => {
@@ -1963,7 +2127,7 @@ export const dataStore = {
         if (emp) return emp;
       }
 
-      // 2a. Exact match on ERP employeeId, id, or email
+      // 3a. Exact match on ERP employeeId, id, or email
       emp = employees.find(
         (e) =>
           e.employeeId?.toUpperCase() === strId ||
@@ -1972,13 +2136,12 @@ export const dataStore = {
       );
       if (emp) return emp;
 
-      // 2b. Numeric fallback against ERP employeeId (e.g. "1" -> "DG-26-0001")
-      const numMatch = strId.match(/\d+/);
-      if (numMatch) {
-        const num = parseInt(numMatch[0], 10);
+      // 3b. Trailing numeric sequence fallback against ERP employeeId (e.g. "1" -> "DG-26-0001")
+      if (/^\d+$/.test(rawTrimmed)) {
+        const num = parseInt(rawTrimmed, 10);
         emp = employees.find((e) => {
-          const empNumMatch = e.employeeId?.match(/\d+/);
-          return empNumMatch && parseInt(empNumMatch[0], 10) === num;
+          const empNumMatch = e.employeeId?.match(/(\d+)$/);
+          return empNumMatch && parseInt(empNumMatch[1], 10) === num;
         });
       }
       return emp;
@@ -2013,7 +2176,8 @@ export const dataStore = {
     // Group punches by employee + IST date
     const grouped = {};
     for (const p of punches) {
-      const emp = findEmployee(p.employeeId || p.userId || p.enrollNo);
+      const punchLocation = p.location || p.punchLocation || null;
+      const emp = findEmployee(p.employeeId || p.userId || p.enrollNo, punchLocation);
       if (!emp) {
         skippedCount++;
         continue;
@@ -2032,6 +2196,7 @@ export const dataStore = {
           user: emp,
           dateStr: istDateStr,
           date: new Date(istDateStr + "T00:00:00.000Z"),
+          punchLocation: punchLocation ? String(punchLocation).trim() : normalizeLocationName(emp.location),
           punches: [],
         };
       }
@@ -2100,6 +2265,7 @@ export const dataStore = {
               totalPunches,
               status: attStatus,
               source: "ESSL_BIOMETRIC",
+              punchLocation: key.punchLocation,
             },
             create: {
               userId: key.user.id,
@@ -2112,6 +2278,7 @@ export const dataStore = {
               totalPunches,
               status: attStatus,
               source: "ESSL_BIOMETRIC",
+              punchLocation: key.punchLocation,
             },
           });
         } catch (err) {

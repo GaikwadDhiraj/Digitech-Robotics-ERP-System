@@ -10,6 +10,7 @@ export function AuthProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
   const [employees, setEmployees] = useState([]);
   const [departments, setDepartments] = useState([]);
+  const [locations, setLocations] = useState([]);
   const [role, setRole] = useState("EMPLOYEE"); // "ADMIN" or "EMPLOYEE"
   const [isLoading, setIsLoading] = useState(true);
   const [authError, setAuthError] = useState(null);
@@ -17,6 +18,20 @@ export function AuthProvider({ children }) {
 
   // Clerk User hook
   const { isLoaded: isClerkLoaded, isSignedIn: isClerkSignedIn, user: clerkUser } = useUser();
+
+  const refreshLocations = async () => {
+    try {
+      const res = await fetch("/api/locations");
+      const result = await res.json();
+      if (result.success && Array.isArray(result.data)) {
+        setLocations(result.data);
+        return result.data;
+      }
+    } catch (err) {
+      console.error("Failed to load locations:", err);
+    }
+    return [];
+  };
 
   const refreshDepartments = async () => {
     try {
@@ -84,8 +99,11 @@ export function AuthProvider({ children }) {
               setIsAuthorized(true);
               setAuthError(null);
 
-              // Load departments immediately so delegated manager permissions resolve before render
-              const loadedDepts = await refreshDepartments();
+              // Load departments & locations immediately so delegated manager permissions resolve before render
+              const [loadedDepts] = await Promise.all([
+                refreshDepartments(),
+                refreshLocations(),
+              ]);
               const resolvedPerms = computeUserPermissions(resData.user, loadedDepts);
 
               const savedRole = localStorage.getItem("digitech_erp_role");
@@ -169,8 +187,10 @@ export function AuthProvider({ children }) {
         setCurrentUser,
         employees,
         departments,
+        locations,
         refreshUsers,
         refreshDepartments,
+        refreshLocations,
         role,
         isAdmin: hasAdminAccess && role === "ADMIN",
         isRealAdmin,

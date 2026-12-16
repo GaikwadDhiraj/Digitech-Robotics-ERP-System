@@ -5,6 +5,7 @@ import DashboardShell from "@/components/DashboardShell";
 import Pagination from "@/components/Pagination";
 import MonthlyAttendanceCalendar from "@/components/MonthlyAttendanceCalendar";
 import AttendanceCsvExportModal from "@/components/AttendanceCsvExportModal";
+import { DEFAULT_LOCATION_NAME, normalizeLocationName } from "@/lib/permissions";
 import { useAuth } from "@/context/AuthContext";
 import {
   User,
@@ -49,6 +50,7 @@ export default function AdminEmployeesPage() {
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [employeeList, setEmployeeList] = useState([]);
   const [searchTerm, setSearchTerm] = useState("");
+  const [selectedLocation, setSelectedLocation] = useState("ALL");
   const [selectedDept, setSelectedDept] = useState("ALL");
   const [selectedDesignation, setSelectedDesignation] = useState("ALL");
   const [currentPage, setCurrentPage] = useState(1);
@@ -74,6 +76,7 @@ export default function AdminEmployeesPage() {
     phone: "",
     employeeId: "",
     biometricId: "",
+    location: DEFAULT_LOCATION_NAME,
     department: "Engineering",
     designation: "",
     role: "EMPLOYEE",
@@ -97,31 +100,61 @@ export default function AdminEmployeesPage() {
   });
 
   const [departmentsList, setDepartmentsList] = useState([]);
+  const [locationsList, setLocationsList] = useState([]);
 
   useEffect(() => {
     setEmployeeList((employees || []).filter((e) => canAccessEmployee(e)));
   }, [employees, canAccessEmployee]);
 
   useEffect(() => {
-    fetch("/api/departments")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.success && Array.isArray(data.data)) {
-          setDepartmentsList(data.data);
+    Promise.all([
+      fetch("/api/departments").then((res) => res.json()),
+      fetch("/api/locations").then((res) => res.json()),
+    ])
+      .then(([deptData, locData]) => {
+        if (deptData.success && Array.isArray(deptData.data)) {
+          setDepartmentsList(deptData.data);
+        }
+        if (locData.success && Array.isArray(locData.data)) {
+          setLocationsList(locData.data);
         }
       })
-      .catch((err) => console.error("Error loading departments:", err));
+      .catch((err) => console.error("Error loading departments/locations:", err));
   }, []);
 
-  // Unique designations for filter dropdown
+  // Unique designations & locations for filter dropdowns
+  const uniqueLocations = Array.from(
+    new Set([
+      DEFAULT_LOCATION_NAME,
+      ...locationsList.map((l) => normalizeLocationName(l.name)),
+      ...departmentsList.map((d) => normalizeLocationName(d.location)),
+      ...employeeList.map((e) => normalizeLocationName(e.location)),
+    ])
+  );
+
   const uniqueDesignations = Array.from(
     new Set(employeeList.map((e) => e.designation).filter(Boolean))
   );
 
+  const locationScopedDeptNames = Array.from(
+    new Set(
+      (selectedLocation === "ALL"
+        ? departmentsList
+        : departmentsList.filter(
+            (d) =>
+              normalizeLocationName(d.location).toLowerCase() ===
+              selectedLocation.trim().toLowerCase()
+          )
+      ).map((d) => d.name)
+    )
+  );
+
   const departments = [
     "ALL",
-    ...(departmentsList.length > 0
-      ? departmentsList.map((d) => d.name)
+    ...(locationScopedDeptNames.length > 0
+      ? locationScopedDeptNames
+      : departmentsList.length > 0
+      ? Array.from(new Set(departmentsList.map((d) => d.name)))
       : ["Admin Department", "Robotics Engineering", "Industrial Automation", "Software Development", "Operations & HR", "Research & Development"]),
   ];
   if (!departments.includes("Admin Department")) {
@@ -147,6 +180,7 @@ export default function AdminEmployeesPage() {
       phone: "",
       employeeId: generatedId,
       biometricId: "",
+      location: selectedLocation !== "ALL" ? selectedLocation : DEFAULT_LOCATION_NAME,
       department: defaultDept,
       designation: "",
       role: "EMPLOYEE",
@@ -205,6 +239,7 @@ export default function AdminEmployeesPage() {
       phone: emp.phone || "",
       employeeId: emp.employeeId || "",
       biometricId: emp.biometricId || "",
+      location: normalizeLocationName(emp.location),
       department: emp.department || "Engineering",
       designation: emp.designation || "",
       role: emp.role || "EMPLOYEE",
@@ -339,18 +374,22 @@ export default function AdminEmployeesPage() {
       emp.personalEmail?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       emp.designation?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       emp.employeeId?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      normalizeLocationName(emp.location).toLowerCase().includes(searchTerm.toLowerCase()) ||
       emp.phone?.toLowerCase().includes(searchTerm.toLowerCase());
 
+    const matchesLocation =
+      selectedLocation === "ALL" ||
+      normalizeLocationName(emp.location).toLowerCase() === selectedLocation.trim().toLowerCase();
     const matchesDept = selectedDept === "ALL" || emp.department === selectedDept;
     const matchesDesignation = selectedDesignation === "ALL" || emp.designation === selectedDesignation;
 
-    return matchesSearch && matchesDept && matchesDesignation;
+    return matchesSearch && matchesLocation && matchesDept && matchesDesignation;
   });
 
   // Reset to page 1 whenever search or filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, selectedDept, selectedDesignation]);
+  }, [searchTerm, selectedLocation, selectedDept, selectedDesignation]);
 
   const paginatedEmployees = filteredEmployees.slice(
     (currentPage - 1) * ITEMS_PER_PAGE,
@@ -437,21 +476,42 @@ export default function AdminEmployeesPage() {
               />
             </div>
 
-            {/* Filter by Designation */}
-            <div className="flex items-center gap-2 w-full md:w-auto">
-              <span className="text-xs font-semibold text-slate-500 shrink-0 flex items-center gap-1">
-                <Briefcase className="w-3.5 h-3.5" /> Designation:
-              </span>
-              <select
-                value={selectedDesignation}
-                onChange={(e) => setSelectedDesignation(e.target.value)}
-                className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
-              >
-                <option value="ALL">All Designations ({uniqueDesignations.length})</option>
-                {uniqueDesignations.map((desig) => (
-                  <option key={desig} value={desig}>{desig}</option>
-                ))}
-              </select>
+            {/* Filter by Location & Designation */}
+            <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-slate-500 shrink-0 flex items-center gap-1">
+                  <MapPin className="w-3.5 h-3.5 text-rose-600" /> Location:
+                </span>
+                <select
+                  value={selectedLocation}
+                  onChange={(e) => {
+                    setSelectedLocation(e.target.value);
+                    setSelectedDept("ALL");
+                  }}
+                  className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 font-semibold focus:outline-hidden focus:ring-2 focus:ring-rose-500"
+                >
+                  <option value="ALL">All Locations ({uniqueLocations.length})</option>
+                  {uniqueLocations.map((loc) => (
+                    <option key={loc} value={loc}>{loc}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-slate-500 shrink-0 flex items-center gap-1">
+                  <Briefcase className="w-3.5 h-3.5" /> Designation:
+                </span>
+                <select
+                  value={selectedDesignation}
+                  onChange={(e) => setSelectedDesignation(e.target.value)}
+                  className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="ALL">All Designations ({uniqueDesignations.length})</option>
+                  {uniqueDesignations.map((desig) => (
+                    <option key={desig} value={desig}>{desig}</option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
@@ -559,9 +619,13 @@ export default function AdminEmployeesPage() {
                           </span>
                         </td>
 
-                        {/* Department */}
+                        {/* Department & Office Location */}
                         <td className="py-4 px-4 font-medium text-slate-600">
-                          {emp.department}
+                          <div>{emp.department}</div>
+                          <div className="text-[10px] font-bold text-purple-700 inline-flex items-center gap-1 mt-0.5 bg-purple-50 border border-purple-200 px-1.5 py-0.2 rounded">
+                            <MapPin className="w-2.5 h-2.5 shrink-0" />
+                            <span>{normalizeLocationName(emp.location)}</span>
+                          </div>
                         </td>
 
                         {/* Annual CTC */}
@@ -821,6 +885,25 @@ export default function AdminEmployeesPage() {
 
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center justify-between">
+                        <span>Office Location / City</span>
+                        <span className="text-[10px] text-purple-700 font-bold">Branch</span>
+                      </label>
+                      <select
+                        name="location"
+                        value={formData.location}
+                        onChange={handleInputChange}
+                        className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-900 focus:ring-2 focus:ring-purple-500 font-semibold"
+                      >
+                        {uniqueLocations.map((loc) => (
+                          <option key={loc} value={loc}>
+                            {loc}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center justify-between">
                         <span>Department</span>
                         <span className="text-[10px] text-rose-700 font-bold">From Organization</span>
                       </label>
@@ -838,11 +921,30 @@ export default function AdminEmployeesPage() {
                         className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-900 focus:ring-2 focus:ring-rose-500 font-medium"
                       >
                         <option value="Admin Department">Admin Department (ADM)</option>
-                        {departmentsList.filter((d) => d.name !== "Admin Department" && d.name !== "Administration").map((d) => (
-                          <option key={d.id} value={d.name}>
-                            {d.name} ({d.code})
-                          </option>
-                        ))}
+                        {(() => {
+                          const locDepts = departmentsList.filter(
+                            (d) =>
+                              d.name !== "Admin Department" &&
+                              d.name !== "Administration" &&
+                              normalizeLocationName(d.location).toLowerCase() ===
+                                normalizeLocationName(formData.location).toLowerCase()
+                          );
+                          const displayDepts =
+                            locDepts.length > 0
+                              ? locDepts
+                              : Array.from(
+                                  new Map(
+                                    departmentsList
+                                      .filter((d) => d.name !== "Admin Department" && d.name !== "Administration")
+                                      .map((d) => [d.name, d])
+                                  ).values()
+                                );
+                          return displayDepts.map((d) => (
+                            <option key={d.id} value={d.name}>
+                              {d.name} ({d.code})
+                            </option>
+                          ));
+                        })()}
                         {departmentsList.length === 0 && (
                           <>
                             <option value="Robotics Engineering">Robotics Engineering (ROB-ENG)</option>
@@ -1260,6 +1362,10 @@ export default function AdminEmployeesPage() {
                     </div>
                   </div>
                   <div>
+                    <span className="text-[10px] text-slate-400 font-bold uppercase">Office Location</span>
+                    <div className="font-bold text-purple-800">{normalizeLocationName(viewingProfile.location)}</div>
+                  </div>
+                  <div>
                     <span className="text-[10px] text-slate-400 font-bold uppercase">Department</span>
                     <div className="font-bold text-slate-800">{viewingProfile.department}</div>
                   </div>
@@ -1638,6 +1744,7 @@ export default function AdminEmployeesPage() {
           onClose={() => setIsExportModalOpen(false)}
           employees={employeeList}
           departments={departmentsList}
+          locations={locationsList}
         />
       </div>
     </DashboardShell>

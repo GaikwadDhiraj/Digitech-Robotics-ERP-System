@@ -17,6 +17,7 @@ import {
   PERMISSION_GROUPS,
   ALL_PERMISSION_KEYS,
   normalizeDeptPermissions,
+  normalizeLocationName,
 } from "@/lib/permissions";
 
 export default function DepartmentPermissionsModal({
@@ -40,6 +41,7 @@ export default function DepartmentPermissionsModal({
   // Put members of this department first, then other staff (excluding super admin role where appropriate)
   const sortedEmployees = useMemo(() => {
     const deptLower = (department?.name || "").trim().toLowerCase();
+    const deptLocLower = normalizeLocationName(department?.location).toLowerCase();
     const list = employees.filter((e) => e.role !== "ADMIN");
     const matchesSearch = (e) => {
       if (!empSearch.trim()) return true;
@@ -48,19 +50,28 @@ export default function DepartmentPermissionsModal({
         e.name?.toLowerCase().includes(q) ||
         e.employeeId?.toLowerCase().includes(q) ||
         e.designation?.toLowerCase().includes(q) ||
-        e.department?.toLowerCase().includes(q)
+        e.department?.toLowerCase().includes(q) ||
+        normalizeLocationName(e.location).toLowerCase().includes(q)
       );
     };
 
     return list
       .filter(matchesSearch)
       .sort((a, b) => {
-        const aInDept = (a.department || "").trim().toLowerCase() === deptLower ? 0 : 1;
-        const bInDept = (b.department || "").trim().toLowerCase() === deptLower ? 0 : 1;
+        const aInDept =
+          (a.department || "").trim().toLowerCase() === deptLower &&
+          normalizeLocationName(a.location).toLowerCase() === deptLocLower
+            ? 0
+            : 1;
+        const bInDept =
+          (b.department || "").trim().toLowerCase() === deptLower &&
+          normalizeLocationName(b.location).toLowerCase() === deptLocLower
+            ? 0
+            : 1;
         if (aInDept !== bInDept) return aInDept - bInDept;
         return (a.name || "").localeCompare(b.name || "");
       });
-  }, [employees, department?.name, empSearch]);
+  }, [employees, department?.name, department?.location, empSearch]);
 
   const toggleTask = (key) => {
     setConfig((prev) => ({
@@ -147,7 +158,7 @@ export default function DepartmentPermissionsModal({
                 Department Access Control
               </div>
               <h2 className="text-base sm:text-lg font-extrabold truncate">
-                {department.name} ({department.code})
+                {department.name} ({department.code}) — {normalizeLocationName(department.location)}
               </h2>
             </div>
           </div>
@@ -255,60 +266,116 @@ export default function DepartmentPermissionsModal({
               ))}
             </div>
 
-            {/* Visibility Scope */}
-            <div className="p-4 rounded-2xl border border-slate-200 bg-white space-y-2.5">
-              <div className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                <Building2 className="w-3.5 h-3.5 text-rose-700" />
-                Employee &amp; Data Scope
-              </div>
-              <label
-                className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition ${
-                  config.scope === "OWN_DEPARTMENT"
-                    ? "bg-indigo-50/60 border-indigo-300"
-                    : "bg-slate-50/50 border-slate-200 hover:bg-slate-50"
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="scope"
-                  checked={config.scope === "OWN_DEPARTMENT"}
-                  onChange={() => setConfig((prev) => ({ ...prev, scope: "OWN_DEPARTMENT" }))}
-                  className="mt-0.5 accent-indigo-700"
-                />
-                <div>
-                  <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                    Only {department.name} Employees
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    Managers can view/manage data &amp; calendars exclusively for employees in their own department.
-                  </div>
+            {/* Visibility Scope: Department & Office Location */}
+            <div className="p-4 rounded-2xl border border-slate-200 bg-white space-y-3">
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                  <Building2 className="w-3.5 h-3.5 text-rose-700" />
+                  Department Scope
                 </div>
-              </label>
+                <label
+                  className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition ${
+                    config.scope === "OWN_DEPARTMENT"
+                      ? "bg-indigo-50/60 border-indigo-300"
+                      : "bg-slate-50/50 border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="scope"
+                    checked={config.scope === "OWN_DEPARTMENT"}
+                    onChange={() => setConfig((prev) => ({ ...prev, scope: "OWN_DEPARTMENT" }))}
+                    className="mt-0.5 accent-indigo-700"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">
+                      Only {department.name}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Restricted to employees in this department.
+                    </div>
+                  </div>
+                </label>
 
-              <label
-                className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition ${
-                  config.scope === "ALL_DEPARTMENTS"
-                    ? "bg-indigo-50/60 border-indigo-300"
-                    : "bg-slate-50/50 border-slate-200 hover:bg-slate-50"
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="scope"
-                  checked={config.scope === "ALL_DEPARTMENTS"}
-                  onChange={() => setConfig((prev) => ({ ...prev, scope: "ALL_DEPARTMENTS" }))}
-                  className="mt-0.5 accent-indigo-700"
-                />
-                <div>
-                  <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                    <Globe className="w-3.5 h-3.5 text-indigo-600" />
-                    All Organization Employees
+                <label
+                  className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition ${
+                    config.scope === "ALL_DEPARTMENTS"
+                      ? "bg-indigo-50/60 border-indigo-300"
+                      : "bg-slate-50/50 border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="scope"
+                    checked={config.scope === "ALL_DEPARTMENTS"}
+                    onChange={() => setConfig((prev) => ({ ...prev, scope: "ALL_DEPARTMENTS" }))}
+                    className="mt-0.5 accent-indigo-700"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                      <Globe className="w-3.5 h-3.5 text-indigo-600" />
+                      All Organization Departments
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Covers staff across every department.
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    Authorized managers can view/manage employees and records across every department.
-                  </div>
+                </label>
+              </div>
+
+              <div className="pt-2 border-t border-slate-100 space-y-2">
+                <div className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                  <Globe className="w-3.5 h-3.5 text-emerald-700" />
+                  Office Location / Branch Scope
                 </div>
-              </label>
+                <label
+                  className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition ${
+                    config.locationScope === "OWN_LOCATION"
+                      ? "bg-emerald-50/60 border-emerald-300"
+                      : "bg-slate-50/50 border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="locationScope"
+                    checked={config.locationScope === "OWN_LOCATION"}
+                    onChange={() => setConfig((prev) => ({ ...prev, locationScope: "OWN_LOCATION" }))}
+                    className="mt-0.5 accent-emerald-700"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">
+                      Only {normalizeLocationName(department.location)}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Manage staff only at this office location.
+                    </div>
+                  </div>
+                </label>
+
+                <label
+                  className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition ${
+                    config.locationScope === "ALL_LOCATIONS"
+                      ? "bg-emerald-50/60 border-emerald-300"
+                      : "bg-slate-50/50 border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="locationScope"
+                    checked={config.locationScope === "ALL_LOCATIONS"}
+                    onChange={() => setConfig((prev) => ({ ...prev, locationScope: "ALL_LOCATIONS" }))}
+                    className="mt-0.5 accent-emerald-700"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                      All Office Locations / Branches
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Same manager / lead can manage across all office branches.
+                    </div>
+                  </div>
+                </label>
+              </div>
             </div>
           </div>
 
@@ -346,7 +413,9 @@ export default function DepartmentPermissionsModal({
                     const checked = config.managerUserIds.includes(emp.id);
                     const isSameDept =
                       (emp.department || "").trim().toLowerCase() ===
-                      (department.name || "").trim().toLowerCase();
+                        (department.name || "").trim().toLowerCase() &&
+                      normalizeLocationName(emp.location).toLowerCase() ===
+                        normalizeLocationName(department.location).toLowerCase();
                     return (
                       <label
                         key={emp.id}
@@ -374,7 +443,7 @@ export default function DepartmentPermissionsModal({
                             )}
                           </div>
                           <div className="text-[10px] text-slate-500 truncate">
-                            {emp.employeeId} • {emp.designation || emp.department}
+                            {emp.employeeId} • {emp.designation || emp.department} • {normalizeLocationName(emp.location)}
                           </div>
                         </div>
                       </label>
