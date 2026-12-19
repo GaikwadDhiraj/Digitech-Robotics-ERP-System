@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { dataStore } from "@/lib/dataStore";
 
-export async function GET() {
+export async function GET(request) {
   try {
-    const policies = await dataStore.getLeavePolicies();
+    const { searchParams } = new URL(request.url);
+    const activeOnly = searchParams.get("activeOnly") === "true";
+    const policies = await dataStore.getLeavePolicies({ activeOnly });
     return NextResponse.json({ success: true, data: policies });
   } catch (error) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });

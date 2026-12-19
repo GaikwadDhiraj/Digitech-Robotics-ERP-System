@@ -18,7 +18,7 @@ async function withRetry(fn, retries = 3, delayMs = 1500) {
 // Helper to seed annual leave balances for any user in DB
 async function ensureLeaveBalances(userId) {
   try {
-    const policies = await prisma.leaveTypePolicy.findMany().catch(() => []);
+    const policies = await prisma.leaveTypePolicy.findMany({ where: { isActive: true } }).catch(() => []);
     for (const pol of policies) {
       await prisma.leaveBalance.upsert({
         where: {

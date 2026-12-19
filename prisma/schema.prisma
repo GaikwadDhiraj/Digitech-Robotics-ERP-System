@@ -86,6 +86,7 @@ model LeaveTypePolicy {
   defaultDaysPerYear  Float    @default(12)
   description         String?
   color               String?  @default("indigo")
+  isActive            Boolean  @default(true)
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 }

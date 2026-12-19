@@ -6,6 +6,7 @@ import Pagination from "@/components/Pagination";
 import MonthlyAttendanceCalendar from "@/components/MonthlyAttendanceCalendar";
 import AttendanceCsvExportModal from "@/components/AttendanceCsvExportModal";
 import UserPermissionsModal from "@/components/UserPermissionsModal";
+import DocumentViewerModal from "@/components/DocumentViewerModal";
 import {
   ADMIN_EMAIL,
   DEFAULT_LOCATION_NAME,
@@ -69,6 +70,7 @@ export default function AdminEmployeesPage() {
   const [isAddEditModalOpen, setIsAddEditModalOpen] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState(null);
   const [viewingProfile, setViewingProfile] = useState(null);
+  const [viewingDocument, setViewingDocument] = useState(null);
   const [viewingCalendarEmployee, setViewingCalendarEmployee] = useState(null);
   const [viewingLeaveHistory, setViewingLeaveHistory] = useState(null);
   const [leaveHistoryRecords, setLeaveHistoryRecords] = useState([]);
@@ -180,7 +182,11 @@ export default function AdminEmployeesPage() {
 
   const handleInputChange = (e) => {
     const { name, value } = e.target;
-    setFormData((prev) => ({ ...prev, [name]: value }));
+    const nextValue =
+      name === "panNumber" || name === "bankIfscCode"
+        ? value.toUpperCase()
+        : value;
+    setFormData((prev) => ({ ...prev, [name]: nextValue }));
   };
 
   // Real-time Employee ID uniqueness check across entire company while typing
@@ -300,12 +306,12 @@ export default function AdminEmployeesPage() {
       maritalStatus: emp.maritalStatus || "Single",
       bloodGroup: emp.bloodGroup || "O+",
       aadharNumber: emp.aadharNumber || "",
-      panNumber: emp.panNumber || "",
+      panNumber: (emp.panNumber || "").toUpperCase(),
       residentialAddress: emp.residentialAddress || "",
       communicationAddress: emp.communicationAddress || "",
       bankAccountName: emp.bankAccountName || emp.name || "",
       bankAccountNumber: emp.bankAccountNumber || "",
-      bankIfscCode: emp.bankIfscCode || "",
+      bankIfscCode: (emp.bankIfscCode || "").toUpperCase(),
       bankName: emp.bankName || "",
       emergencyContact: emp.emergencyContact || "",
       bio: emp.bio || "",
@@ -332,11 +338,25 @@ export default function AdminEmployeesPage() {
 
     try {
       if (editingEmployee) {
+        const updateBody = { ...formData };
+        if (!can("employees_view_salary")) delete updateBody.salary;
+        if (!can("employees_view_bank")) {
+          delete updateBody.bankAccountName;
+          delete updateBody.bankAccountNumber;
+          delete updateBody.bankIfscCode;
+          delete updateBody.bankName;
+        }
+        if (!can("employees_view_kyc")) {
+          delete updateBody.aadharNumber;
+          delete updateBody.panNumber;
+          delete updateBody.residentialAddress;
+          delete updateBody.communicationAddress;
+        }
         // Update employee
         const res = await fetch(`/api/employees/${editingEmployee.id}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(formData),
+          body: JSON.stringify(updateBody),
         });
         const result = await res.json();
         if (result.success) {
@@ -694,7 +714,13 @@ export default function AdminEmployeesPage() {
 
                         {/* Annual CTC */}
                         <td className="py-4 px-4 font-mono font-semibold text-slate-800">
-                          ₹{Number(emp.salary || 0).toLocaleString("en-IN")}
+                          {can("employees_view_salary") ? (
+                            `₹${Number(emp.salary || 0).toLocaleString("en-IN")}`
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-sans font-semibold text-slate-400">
+                              <Lock className="w-3 h-3" /> Restricted
+                            </span>
+                          )}
                         </td>
 
                         {/* Status & Activation Toggle */}
@@ -730,7 +756,10 @@ export default function AdminEmployeesPage() {
                         <td className="py-4 px-6 text-right">
                           <div className="flex items-center justify-end gap-1.5">
                             {/* View Full Profile */}
-                            {can("employees_view") && (
+                            {(can("employees_view") ||
+                              can("employees_view_bank") ||
+                              can("employees_view_salary") ||
+                              can("employees_view_kyc")) && (
                               <button
                                 onClick={() => openViewProfile(emp)}
                                 title="View Full Profile Details"
@@ -1050,20 +1079,22 @@ export default function AdminEmployeesPage() {
                       </select>
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1">
-                        <IndianRupee className="w-3 h-3 text-emerald-600" />
-                        <span>Annual Salary (CTC in ₹ INR)</span>
-                      </label>
-                      <input
-                        type="number"
-                        name="salary"
-                        value={formData.salary}
-                        onChange={handleInputChange}
-                        placeholder="e.g. 1200000 (₹12 LPA)"
-                        className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-900 focus:ring-2 focus:ring-rose-500 font-mono"
-                      />
-                    </div>
+                    {can("employees_view_salary") && (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1">
+                          <IndianRupee className="w-3 h-3 text-emerald-600" />
+                          <span>Annual Salary (CTC in ₹ INR)</span>
+                        </label>
+                        <input
+                          type="number"
+                          name="salary"
+                          value={formData.salary}
+                          onChange={handleInputChange}
+                          placeholder="e.g. 1200000 (₹12 LPA)"
+                          className="w-full text-xs bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-900 focus:ring-2 focus:ring-rose-500 font-mono"
+                        />
+                      </div>
+                    )}
 
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1238,6 +1269,7 @@ export default function AdminEmployeesPage() {
                 </div>
 
                 {/* 3. Statutory KYC */}
+                {can("employees_view_kyc") && (
                 <div className="space-y-3">
                   <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5 pb-2 border-b border-slate-100">
                     <FileBadge className="w-4 h-4 text-rose-600" /> Statutory KYC (Aadhaar &amp; PAN)
@@ -1265,16 +1297,19 @@ export default function AdminEmployeesPage() {
                       <input
                         type="text"
                         name="panNumber"
-                        value={formData.panNumber}
+                        value={(formData.panNumber || "").toUpperCase()}
                         onChange={handleInputChange}
+                        maxLength={10}
                         placeholder="ABCDE1234F (10 characters)"
                         className="w-full text-xs font-mono uppercase bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-900"
                       />
                     </div>
                   </div>
                 </div>
+                )}
 
                 {/* 4. Residential & Communication Addresses */}
+                {can("employees_view_kyc") && (
                 <div className="space-y-3">
                   <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5 pb-2 border-b border-slate-100">
                     <MapPin className="w-4 h-4 text-rose-600" /> Addresses
@@ -1310,8 +1345,10 @@ export default function AdminEmployeesPage() {
                     </div>
                   </div>
                 </div>
+                )}
 
                 {/* 5. Bank Account Details */}
+                {can("employees_view_bank") && (
                 <div className="space-y-3">
                   <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5 pb-2 border-b border-slate-100">
                     <Landmark className="w-4 h-4 text-emerald-600" /> Bank Account Details (Disbursements)
@@ -1375,6 +1412,7 @@ export default function AdminEmployeesPage() {
                     </div>
                   </div>
                 </div>
+                )}
 
                 {modalError && (
                   <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
@@ -1471,7 +1509,13 @@ export default function AdminEmployeesPage() {
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-400 font-bold uppercase">Annual CTC</span>
-                    <div className="font-bold text-emerald-700">₹{Number(viewingProfile.salary || 0).toLocaleString("en-IN")}</div>
+                    {can("employees_view_salary") ? (
+                      <div className="font-bold text-emerald-700">₹{Number(viewingProfile.salary || 0).toLocaleString("en-IN")}</div>
+                    ) : (
+                      <div className="text-[11px] font-semibold text-slate-400 flex items-center gap-1 mt-0.5">
+                        <Lock className="w-3 h-3" /> Restricted by Admin
+                      </div>
+                    )}
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-400 font-bold uppercase">Status</span>
@@ -1539,16 +1583,24 @@ export default function AdminEmployeesPage() {
                   <div className="font-bold text-slate-900 border-b border-slate-100 pb-1.5 flex items-center gap-1.5">
                     <FileBadge className="w-3.5 h-3.5 text-purple-600" /> Statutory KYC Credentials
                   </div>
-                  <div className="grid grid-cols-2 gap-4 pt-1">
-                    <div>
-                      <span className="text-[10px] text-slate-400 uppercase">Aadhaar Card Number</span>
-                      <div className="font-mono font-bold text-slate-800">{viewingProfile.aadharNumber || "Not Provided"}</div>
+                  {can("employees_view_kyc") ? (
+                    <div className="grid grid-cols-2 gap-4 pt-1">
+                      <div>
+                        <span className="text-[10px] text-slate-400 uppercase">Aadhaar Card Number</span>
+                        <div className="font-mono font-bold text-slate-800">{viewingProfile.aadharNumber || "Not Provided"}</div>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-400 uppercase">PAN Card Number</span>
+                        <div className="font-mono font-bold text-slate-800 uppercase">
+                          {viewingProfile.panNumber ? String(viewingProfile.panNumber).toUpperCase() : "Not Provided"}
+                        </div>
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 uppercase">PAN Card Number</span>
-                      <div className="font-mono font-bold text-slate-800">{viewingProfile.panNumber || "Not Provided"}</div>
+                  ) : (
+                    <div className="py-2 text-xs text-slate-400 flex items-center gap-1.5 font-medium">
+                      <Lock className="w-3.5 h-3.5" /> KYC credentials restricted — enable &quot;View KYC &amp; Uploaded Documents&quot; in Access settings.
                     </div>
-                  </div>
+                  )}
                 </div>
 
                 {/* Addresses */}
@@ -1556,16 +1608,22 @@ export default function AdminEmployeesPage() {
                   <div className="font-bold text-slate-900 border-b border-slate-100 pb-1.5 flex items-center gap-1.5">
                     <MapPin className="w-3.5 h-3.5 text-indigo-600" /> Address Records
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                    <div>
-                      <span className="text-[10px] text-slate-400 uppercase">Residential Address</span>
-                      <div className="text-slate-700 mt-0.5">{viewingProfile.residentialAddress || "—"}</div>
+                  {can("employees_view_kyc") ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      <div>
+                        <span className="text-[10px] text-slate-400 uppercase">Residential Address</span>
+                        <div className="text-slate-700 mt-0.5">{viewingProfile.residentialAddress || "—"}</div>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-400 uppercase">Communication Address</span>
+                        <div className="text-slate-700 mt-0.5">{viewingProfile.communicationAddress || "—"}</div>
+                      </div>
                     </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 uppercase">Communication Address</span>
-                      <div className="text-slate-700 mt-0.5">{viewingProfile.communicationAddress || "—"}</div>
+                  ) : (
+                    <div className="py-2 text-xs text-slate-400 flex items-center gap-1.5 font-medium">
+                      <Lock className="w-3.5 h-3.5" /> Address records restricted by Admin access settings.
                     </div>
-                  </div>
+                  )}
                 </div>
 
                 {/* Bank Account Details & Lock Management */}
@@ -1574,78 +1632,88 @@ export default function AdminEmployeesPage() {
                     <div className="font-bold text-slate-900 flex items-center gap-1.5">
                       <Landmark className="w-3.5 h-3.5 text-emerald-600" /> Bank Account Details
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1 ${
-                          viewingProfile.bankDetailsLocked
-                            ? "bg-amber-100 text-amber-900 border border-amber-300"
-                            : "bg-emerald-100 text-emerald-900 border border-emerald-300"
-                        }`}
-                      >
-                        {viewingProfile.bankDetailsLocked ? (
-                          <>
-                            <Lock className="w-2.5 h-2.5" /> Locked
-                          </>
-                        ) : (
-                          <>
-                            <Unlock className="w-2.5 h-2.5" /> Unlocked
-                          </>
-                        )}
-                      </span>
-                    </div>
+                    {can("employees_view_bank") && (
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1 ${
+                            viewingProfile.bankDetailsLocked
+                              ? "bg-amber-100 text-amber-900 border border-amber-300"
+                              : "bg-emerald-100 text-emerald-900 border border-emerald-300"
+                          }`}
+                        >
+                          {viewingProfile.bankDetailsLocked ? (
+                            <>
+                              <Lock className="w-2.5 h-2.5" /> Locked
+                            </>
+                          ) : (
+                            <>
+                              <Unlock className="w-2.5 h-2.5" /> Unlocked
+                            </>
+                          )}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
-                  {viewingProfile.bankEditRequested && (
-                    <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2 animate-in fade-in">
-                      <div className="flex items-start gap-2">
-                        <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="font-bold text-xs">Unlock Request Pending</div>
-                          <div className="text-[11px] text-amber-800">
-                            Employee requested permission to update their bank account details.
+                  {can("employees_view_bank") ? (
+                    <>
+                      {viewingProfile.bankEditRequested && (
+                        <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2 animate-in fade-in">
+                          <div className="flex items-start gap-2">
+                            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                            <div>
+                              <div className="font-bold text-xs">Unlock Request Pending</div>
+                              <div className="text-[11px] text-amber-800">
+                                Employee requested permission to update their bank account details.
+                              </div>
+                            </div>
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => handleUnlockBank(viewingProfile.id, viewingProfile.name)}
+                            className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center gap-1 cursor-pointer shrink-0"
+                          >
+                            <Unlock className="w-3 h-3" />
+                            Grant Unlock Access
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                        <div>
+                          <span className="text-[10px] text-slate-400 uppercase">Account Holder</span>
+                          <div className="font-medium text-slate-800">{viewingProfile.bankAccountName || viewingProfile.name}</div>
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-slate-400 uppercase">Bank Name</span>
+                          <div className="font-medium text-slate-800">{viewingProfile.bankName || "—"}</div>
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-slate-400 uppercase">Account Number</span>
+                          <div className="font-mono font-bold text-slate-800">{viewingProfile.bankAccountNumber || "—"}</div>
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-slate-400 uppercase">IFSC Code</span>
+                          <div className="font-mono font-bold text-slate-800 uppercase">{viewingProfile.bankIfscCode || "—"}</div>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleUnlockBank(viewingProfile.id, viewingProfile.name)}
-                        className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center gap-1 cursor-pointer shrink-0"
-                      >
-                        <Unlock className="w-3 h-3" />
-                        Grant Unlock Access
-                      </button>
-                    </div>
-                  )}
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-                    <div>
-                      <span className="text-[10px] text-slate-400 uppercase">Account Holder</span>
-                      <div className="font-medium text-slate-800">{viewingProfile.bankAccountName || viewingProfile.name}</div>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 uppercase">Bank Name</span>
-                      <div className="font-medium text-slate-800">{viewingProfile.bankName || "—"}</div>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 uppercase">Account Number</span>
-                      <div className="font-mono font-bold text-slate-800">{viewingProfile.bankAccountNumber || "—"}</div>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 uppercase">IFSC Code</span>
-                      <div className="font-mono font-bold text-slate-800">{viewingProfile.bankIfscCode || "—"}</div>
-                    </div>
-                  </div>
-
-                  {viewingProfile.bankDetailsLocked && !viewingProfile.bankEditRequested && (
-                    <div className="pt-2 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => handleUnlockBank(viewingProfile.id, viewingProfile.name)}
-                        className="text-[11px] font-bold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-lg transition flex items-center gap-1 cursor-pointer"
-                      >
-                        <Unlock className="w-3 h-3" />
-                        Unlock for Employee Modification
-                      </button>
+                      {viewingProfile.bankDetailsLocked && !viewingProfile.bankEditRequested && (
+                        <div className="pt-2 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => handleUnlockBank(viewingProfile.id, viewingProfile.name)}
+                            className="text-[11px] font-bold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-lg transition flex items-center gap-1 cursor-pointer"
+                          >
+                            <Unlock className="w-3 h-3" />
+                            Unlock for Employee Modification
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="py-2 text-xs text-slate-400 flex items-center gap-1.5 font-medium">
+                      <Lock className="w-3.5 h-3.5" /> Bank details restricted — enable &quot;View Bank Account Details&quot; in Access settings.
                     </div>
                   )}
                 </div>
@@ -1658,104 +1726,180 @@ export default function AdminEmployeesPage() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                     {/* Resume */}
-                    <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between">
+                    <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 overflow-hidden">
                         <FileText className="w-4 h-4 text-rose-700 shrink-0" />
                         <div className="truncate">
                           <div className="font-bold text-[11px] text-slate-900">Curriculum Vitae (Resume)</div>
                           <div className="text-[10px] text-slate-500 truncate">
-                            {viewingProfile.resumeName || (viewingProfile.resumeUrl ? "Resume.pdf" : "Not uploaded yet")}
+                            {can("employees_view_kyc")
+                              ? viewingProfile.resumeName || (viewingProfile.resumeUrl ? "Resume.pdf" : "Not uploaded yet")
+                              : "Restricted"}
                           </div>
                         </div>
                       </div>
-                      {viewingProfile.resumeUrl ? (
-                        <a
-                          href={viewingProfile.resumeUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          download={viewingProfile.resumeName || "Resume.pdf"}
-                          className="px-2.5 py-1 text-[10px] font-bold text-white bg-rose-800 hover:bg-rose-900 rounded-lg flex items-center gap-1 shadow-2xs"
-                        >
-                          <Download className="w-3 h-3" /> View
-                        </a>
+                      {!can("employees_view_kyc") ? (
+                        <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      ) : viewingProfile.resumeUrl ? (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setViewingDocument({
+                                title: "Curriculum Vitae (Resume)",
+                                name: viewingProfile.resumeName || "Resume.pdf",
+                                url: viewingProfile.resumeUrl,
+                              })
+                            }
+                            title="View Document"
+                            className="p-1.5 text-rose-800 bg-white border border-rose-200 hover:bg-rose-50 rounded-lg transition cursor-pointer shadow-2xs"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                          <a
+                            href={viewingProfile.resumeUrl}
+                            download={viewingProfile.resumeName || "Resume.pdf"}
+                            title="Download Document"
+                            className="p-1.5 text-white bg-rose-800 hover:bg-rose-900 rounded-lg transition shadow-2xs"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
                       ) : (
                         <span className="text-[10px] text-slate-400 font-medium">Pending</span>
                       )}
                     </div>
 
                     {/* Aadhaar Document */}
-                    <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between">
+                    <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 overflow-hidden">
                         <FileBadge className="w-4 h-4 text-purple-700 shrink-0" />
                         <div className="truncate">
                           <div className="font-bold text-[11px] text-slate-900">Aadhaar Card Document</div>
                           <div className="text-[10px] text-slate-500 truncate">
-                            {viewingProfile.aadharDocName || (viewingProfile.aadharDocUrl ? "Aadhaar.pdf" : "Not uploaded yet")}
+                            {can("employees_view_kyc")
+                              ? viewingProfile.aadharDocName || (viewingProfile.aadharDocUrl ? "Aadhaar.pdf" : "Not uploaded yet")
+                              : "Restricted"}
                           </div>
                         </div>
                       </div>
-                      {viewingProfile.aadharDocUrl ? (
-                        <a
-                          href={viewingProfile.aadharDocUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          download={viewingProfile.aadharDocName || "Aadhaar_Document"}
-                          className="px-2.5 py-1 text-[10px] font-bold text-white bg-purple-700 hover:bg-purple-800 rounded-lg flex items-center gap-1 shadow-2xs"
-                        >
-                          <Download className="w-3 h-3" /> View
-                        </a>
+                      {!can("employees_view_kyc") ? (
+                        <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      ) : viewingProfile.aadharDocUrl ? (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setViewingDocument({
+                                title: "Aadhaar Card Document",
+                                name: viewingProfile.aadharDocName || "Aadhaar_Document.pdf",
+                                url: viewingProfile.aadharDocUrl,
+                              })
+                            }
+                            title="View Document"
+                            className="p-1.5 text-purple-800 bg-white border border-purple-200 hover:bg-purple-50 rounded-lg transition cursor-pointer shadow-2xs"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                          <a
+                            href={viewingProfile.aadharDocUrl}
+                            download={viewingProfile.aadharDocName || "Aadhaar_Document"}
+                            title="Download Document"
+                            className="p-1.5 text-white bg-purple-700 hover:bg-purple-800 rounded-lg transition shadow-2xs"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
                       ) : (
                         <span className="text-[10px] text-slate-400 font-medium">Pending</span>
                       )}
                     </div>
 
                     {/* PAN Card Document */}
-                    <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between">
+                    <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 overflow-hidden">
                         <FileBadge className="w-4 h-4 text-indigo-700 shrink-0" />
                         <div className="truncate">
                           <div className="font-bold text-[11px] text-slate-900">PAN Card Document</div>
                           <div className="text-[10px] text-slate-500 truncate">
-                            {viewingProfile.panDocName || (viewingProfile.panDocUrl ? "PAN.pdf" : "Not uploaded yet")}
+                            {can("employees_view_kyc")
+                              ? viewingProfile.panDocName || (viewingProfile.panDocUrl ? "PAN.pdf" : "Not uploaded yet")
+                              : "Restricted"}
                           </div>
                         </div>
                       </div>
-                      {viewingProfile.panDocUrl ? (
-                        <a
-                          href={viewingProfile.panDocUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          download={viewingProfile.panDocName || "PAN_Document"}
-                          className="px-2.5 py-1 text-[10px] font-bold text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg flex items-center gap-1 shadow-2xs"
-                        >
-                          <Download className="w-3 h-3" /> View
-                        </a>
+                      {!can("employees_view_kyc") ? (
+                        <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      ) : viewingProfile.panDocUrl ? (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setViewingDocument({
+                                title: "PAN Card Document",
+                                name: viewingProfile.panDocName || "PAN_Document.pdf",
+                                url: viewingProfile.panDocUrl,
+                              })
+                            }
+                            title="View Document"
+                            className="p-1.5 text-indigo-800 bg-white border border-indigo-200 hover:bg-indigo-50 rounded-lg transition cursor-pointer shadow-2xs"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                          <a
+                            href={viewingProfile.panDocUrl}
+                            download={viewingProfile.panDocName || "PAN_Document"}
+                            title="Download Document"
+                            className="p-1.5 text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg transition shadow-2xs"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
                       ) : (
                         <span className="text-[10px] text-slate-400 font-medium">Pending</span>
                       )}
                     </div>
 
                     {/* Bank Passbook / Cheque Document */}
-                    <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between">
+                    <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 overflow-hidden">
                         <Landmark className="w-4 h-4 text-emerald-700 shrink-0" />
                         <div className="truncate">
                           <div className="font-bold text-[11px] text-slate-900">Cancelled Cheque / Passbook</div>
                           <div className="text-[10px] text-slate-500 truncate">
-                            {viewingProfile.bankDocName || (viewingProfile.bankDocUrl ? "BankDoc.pdf" : "Not uploaded yet")}
+                            {can("employees_view_bank")
+                              ? viewingProfile.bankDocName || (viewingProfile.bankDocUrl ? "BankDoc.pdf" : "Not uploaded yet")
+                              : "Restricted"}
                           </div>
                         </div>
                       </div>
-                      {viewingProfile.bankDocUrl ? (
-                        <a
-                          href={viewingProfile.bankDocUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          download={viewingProfile.bankDocName || "Bank_Document"}
-                          className="px-2.5 py-1 text-[10px] font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg flex items-center gap-1 shadow-2xs"
-                        >
-                          <Download className="w-3 h-3" /> View
-                        </a>
+                      {!can("employees_view_bank") ? (
+                        <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      ) : viewingProfile.bankDocUrl ? (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setViewingDocument({
+                                title: "Cancelled Cheque / Passbook",
+                                name: viewingProfile.bankDocName || "Bank_Document.pdf",
+                                url: viewingProfile.bankDocUrl,
+                              })
+                            }
+                            title="View Document"
+                            className="p-1.5 text-emerald-800 bg-white border border-emerald-200 hover:bg-emerald-50 rounded-lg transition cursor-pointer shadow-2xs"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                          <a
+                            href={viewingProfile.bankDocUrl}
+                            download={viewingProfile.bankDocName || "Bank_Document"}
+                            title="Download Document"
+                            className="p-1.5 text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition shadow-2xs"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
                       ) : (
                         <span className="text-[10px] text-slate-400 font-medium">Pending</span>
                       )}
@@ -1873,6 +2017,12 @@ export default function AdminEmployeesPage() {
             }}
           />
         )}
+
+        {/* MODAL 7: Inline Document Preview Modal */}
+        <DocumentViewerModal
+          doc={viewingDocument}
+          onClose={() => setViewingDocument(null)}
+        />
       </div>
     </DashboardShell>
   );

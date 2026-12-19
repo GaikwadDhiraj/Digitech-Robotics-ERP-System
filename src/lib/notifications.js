@@ -1,5 +1,7 @@
 import * as webpushPkg from "web-push";
 import { prisma } from "./prisma.js";
+import { sendNotificationEmail } from "./mailer.js";
+import { ADMIN_EMAIL } from "./permissions.js";
 
 const webpush = webpushPkg.default?.setVapidDetails ? webpushPkg.default : webpushPkg;
 
@@ -197,6 +199,7 @@ export async function notifyUser({
   type = "INFO",
   link = "/",
   dedupeKey = null,
+  skipEmail = false,
 }) {
   if (!userId || !title || !message) return null;
 
@@ -209,7 +212,7 @@ export async function notifyUser({
           },
         });
         if (existing) {
-          return existing;
+          return { ...existing, _deduped: true };
         }
       }
 
@@ -235,6 +238,25 @@ export async function notifyUser({
         tag: dedupeKey || created.id,
       }).catch(() => {});
 
+      // Mirror in-app notification to the user's official email
+      if (!skipEmail) {
+        const recipient = await prisma.user
+          .findUnique({
+            where: { id: userId },
+            select: { email: true },
+          })
+          .catch(() => null);
+        if (recipient?.email) {
+          await sendNotificationEmail({
+            to: recipient.email,
+            title,
+            message,
+            type,
+            link,
+          }).catch(() => {});
+        }
+      }
+
       return {
         ...created,
         createdAt: created.createdAt.toISOString(),
@@ -253,7 +275,7 @@ export async function notifyUser({
     const exists = globalMemory.__ERP_NOTIFICATIONS__.find(
       (n) => n.userId === userId && n.dedupeKey === dedupeKey
     );
-    if (exists) return exists;
+    if (exists) return { ...exists, _deduped: true };
   }
 
   const item = {
@@ -268,16 +290,37 @@ export async function notifyUser({
     createdAt: new Date().toISOString(),
   };
   globalMemory.__ERP_NOTIFICATIONS__.unshift(item);
+
+  if (!skipEmail) {
+    const memUser = (globalMemory.__ERP_EMPLOYEES__ || []).find((e) => e.id === userId);
+    if (memUser?.email) {
+      await sendNotificationEmail({
+        to: memUser.email,
+        title,
+        message,
+        type,
+        link,
+      }).catch(() => {});
+    }
+  }
+
   return item;
 }
 
-export async function notifyAdmins({ title, message, type = "INFO", link = "/admin/leaves", dedupeKey = null }) {
+export async function notifyAdmins({
+  title,
+  message,
+  type = "INFO",
+  link = "/admin/leaves",
+  dedupeKey = null,
+  skipEmail = false,
+}) {
   let admins = [];
   if (await isPrismaReady()) {
     try {
       admins = await prisma.user.findMany({
         where: { role: "ADMIN", status: "ACTIVE" },
-        select: { id: true },
+        select: { id: true, email: true },
       });
     } catch (err) {
       console.warn("notifyAdmins query fallback:", err.message);
@@ -297,9 +340,37 @@ export async function notifyAdmins({ title, message, type = "INFO", link = "/adm
         type,
         link,
         dedupeKey,
+        skipEmail: true,
       })
     )
   );
+
+  const hasNewNotification = results.some(
+    (r) => r.status === "fulfilled" && r.value && !r.value._deduped
+  );
+
+  if (!skipEmail && (hasNewNotification || admins.length === 0)) {
+    const recipientSet = new Set(
+      [
+        process.env.ADMIN_NOTIFY_EMAIL || ADMIN_EMAIL,
+        ADMIN_EMAIL,
+        ...admins.map((a) => a.email),
+      ]
+        .filter(Boolean)
+        .map((e) => e.trim().toLowerCase())
+    );
+    const recipients = Array.from(recipientSet);
+    if (recipients.length > 0) {
+      await sendNotificationEmail({
+        to: recipients,
+        title,
+        message,
+        type,
+        link,
+      }).catch(() => {});
+    }
+  }
+
   return results.length;
 }
 

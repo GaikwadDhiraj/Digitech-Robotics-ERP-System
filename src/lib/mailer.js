@@ -209,3 +209,68 @@ export async function sendLeaveApplicationAdminEmail({ leave, employee, adminEma
     html,
   });
 }
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export async function sendNotificationEmail({ to, title, message, type = "INFO", link = "/" }) {
+  const recipients = Array.isArray(to) ? to.filter(Boolean) : [to].filter(Boolean);
+  if (recipients.length === 0 || !title || !message) {
+    return { sent: false, reason: "MISSING_FIELDS" };
+  }
+
+  const baseUrl = DEFAULT_ERP_URL.replace(/\/+$/, "");
+  const cleanLink = link && String(link).startsWith("/") ? link : `/${link || ""}`;
+  const actionUrl = `${baseUrl}${cleanLink}`;
+
+  const isPositive = String(type).includes("APPROVED");
+  const isNegative = String(type).includes("REJECTED");
+  const badgeColor = isPositive ? "#065f46" : isNegative ? "#9f1239" : "#1e293b";
+  const badgeLabel = String(type || "NOTIFICATION").replace(/_/g, " ");
+
+  const text = [
+    `${title}`,
+    ``,
+    `${message}`,
+    ``,
+    `Open ERP Portal: ${actionUrl}`,
+    ``,
+    `Regards,`,
+    `Digitech Robotics India Pvt. Ltd.`,
+  ].join("\n");
+
+  const html = `
+    <div style="font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;background:#ffffff;">
+      <div style="background:linear-gradient(135deg,#0f172a,#881337);padding:20px 26px;color:#ffffff;">
+        <div style="font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:#fda4af;font-weight:700;">Digitech Robotics ERP Notification</div>
+        <h2 style="margin:6px 0 0;font-size:18px;font-weight:800;">${escapeHtml(title)}</h2>
+      </div>
+      <div style="padding:22px 26px;color:#1e293b;font-size:14px;line-height:1.6;">
+        <div style="display:inline-block;padding:3px 10px;border-radius:999px;background:#f1f5f9;color:${badgeColor};font-size:11px;font-weight:700;margin-bottom:12px;">
+          ${escapeHtml(badgeLabel)}
+        </div>
+        <p style="margin:0 0 18px;white-space:pre-line;">${escapeHtml(message)}</p>
+        <div style="margin:20px 0;">
+          <a href="${actionUrl}" style="display:inline-block;background:#9f1239;color:#ffffff;text-decoration:none;font-weight:700;padding:11px 20px;border-radius:10px;font-size:13px;">
+            Open in ERP Portal
+          </a>
+        </div>
+        <p style="font-size:11px;color:#64748b;margin:0;">
+          Direct link: <a href="${actionUrl}" style="color:#9f1239;">${actionUrl}</a>
+        </p>
+      </div>
+    </div>
+  `;
+
+  return sendErpEmail({
+    to: recipients,
+    subject: `[Digitech ERP] ${title}`,
+    text,
+    html,
+  });
+}

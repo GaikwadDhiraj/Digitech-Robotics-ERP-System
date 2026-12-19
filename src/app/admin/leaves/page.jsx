@@ -39,6 +39,7 @@ import {
   PlusCircle,
   RotateCcw,
   CheckCheck,
+  Power,
 } from "lucide-react";
 
 export default function AdminLeaveSanctionsPage() {
@@ -84,6 +85,8 @@ export default function AdminLeaveSanctionsPage() {
     name: "",
     code: "",
     defaultDaysPerYear: 12,
+    isUnlimited: false,
+    isActive: true,
     description: "",
     color: "rose",
   });
@@ -109,6 +112,7 @@ export default function AdminLeaveSanctionsPage() {
       code: "",
       defaultDaysPerYear: 12,
       isUnlimited: false,
+      isActive: true,
       description: "",
       color: "rose",
     });
@@ -128,10 +132,34 @@ export default function AdminLeaveSanctionsPage() {
       code: pol.code,
       defaultDaysPerYear: isUnlimited ? 0 : pol.defaultDaysPerYear,
       isUnlimited,
+      isActive: pol.isActive !== false,
       description: pol.description || "",
       color: pol.color || "rose",
     });
     setIsPolicyModalOpen(true);
+  };
+
+  const handleTogglePolicyStatus = async (pol) => {
+    const nextActive = pol.isActive === false;
+    try {
+      const res = await fetch(`/api/leave-policies/${pol.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isActive: nextActive }),
+      });
+      const result = await res.json();
+      if (result.success) {
+        setNotification({
+          type: "success",
+          message: `Leave policy "${pol.name}" is now ${nextActive ? "Activated (visible to employees)" : "Deactivated (hidden from employees)"}.`,
+        });
+        loadData();
+      } else {
+        setNotification({ type: "error", message: result.error || "Failed to update policy status." });
+      }
+    } catch {
+      setNotification({ type: "error", message: "Failed to toggle leave policy status." });
+    }
   };
 
   // Delete Leave Policy
@@ -417,6 +445,7 @@ export default function AdminLeaveSanctionsPage() {
       code: (policyForm.code || policyForm.name.substring(0, 4)).toUpperCase().trim(),
       defaultDaysPerYear: policyForm.isUnlimited ? 0 : parseFloat(policyForm.defaultDaysPerYear) || 0,
       isUnlimited: !!policyForm.isUnlimited,
+      isActive: policyForm.isActive !== false,
       description: policyForm.description || "",
       color: policyForm.color || "rose",
     };
@@ -1274,15 +1303,48 @@ export default function AdminLeaveSanctionsPage() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {policies.map((pol) => (
-                <div key={pol.id} className="p-5 rounded-2xl border border-slate-200/90 bg-slate-50/70 flex flex-col justify-between space-y-4 hover:border-rose-300 hover:shadow-xs transition group">
+              {policies.map((pol) => {
+                const isActive = pol.isActive !== false;
+                return (
+                <div
+                  key={pol.id}
+                  className={`p-5 rounded-2xl border flex flex-col justify-between space-y-4 transition group ${
+                    isActive
+                      ? "border-slate-200/90 bg-slate-50/70 hover:border-rose-300 hover:shadow-xs"
+                      : "border-slate-200 bg-slate-100/75 opacity-75"
+                  }`}
+                >
                   <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="font-mono text-xs font-bold text-rose-800 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-lg">
-                        {pol.code}
-                      </span>
-                      {/* Action buttons: Edit & Delete Policy */}
+                    <div className="flex items-center justify-between mb-2 gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-xs font-bold text-rose-800 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-lg">
+                          {pol.code}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                            isActive
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : "bg-slate-200 text-slate-600 border-slate-300"
+                          }`}
+                        >
+                          {isActive ? "Active" : "Inactive"}
+                        </span>
+                      </div>
+                      {/* Action buttons: Toggle Active, Edit & Delete Policy */}
                       <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePolicyStatus(pol)}
+                          title={isActive ? "Deactivate Leave Policy (Hide from employees)" : "Activate Leave Policy (Show to employees)"}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                            isActive
+                              ? "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
+                              : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
+                          }`}
+                        >
+                          <Power className="w-3 h-3" />
+                          <span>{isActive ? "Deactivate" : "Activate"}</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => openEditPolicyModal(pol)}
@@ -1335,7 +1397,8 @@ export default function AdminLeaveSanctionsPage() {
                     )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -1883,6 +1946,28 @@ export default function AdminLeaveSanctionsPage() {
                       </span>
                       <span className="text-[11px] text-sky-700 block mt-0.5">
                         Employees can apply for official on-duty leave without any quota restriction.
+                      </span>
+                    </div>
+                  </label>
+                </div>
+
+                {/* Policy Active Status Toggle */}
+                <div className="p-3 bg-emerald-50/70 border border-emerald-200/80 rounded-xl">
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={policyForm.isActive !== false}
+                      onChange={(e) =>
+                        setPolicyForm((p) => ({ ...p, isActive: e.target.checked }))
+                      }
+                      className="mt-0.5 rounded text-emerald-600 focus:ring-emerald-500 w-4 h-4 cursor-pointer"
+                    />
+                    <div>
+                      <span className="text-xs font-bold text-emerald-950 block">
+                        Policy Active (Visible on Employee Dashboard &amp; Leave Application)
+                      </span>
+                      <span className="text-[11px] text-emerald-700 block mt-0.5">
+                        Uncheck to deactivate this leave policy across employee portals without losing historical records.
                       </span>
                     </div>
                   </label>

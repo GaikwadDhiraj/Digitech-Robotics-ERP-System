@@ -358,12 +358,12 @@ export const dataStore = {
       maritalStatus: data.maritalStatus || "Single",
       bloodGroup: data.bloodGroup || "O+",
       aadharNumber: data.aadharNumber || "",
-      panNumber: data.panNumber || "",
+      panNumber: data.panNumber ? String(data.panNumber).trim().toUpperCase() : "",
       residentialAddress: data.residentialAddress || "",
       communicationAddress: data.communicationAddress || data.residentialAddress || "",
       bankAccountName: data.bankAccountName || data.name,
       bankAccountNumber: data.bankAccountNumber || "",
-      bankIfscCode: data.bankIfscCode || "",
+      bankIfscCode: data.bankIfscCode ? String(data.bankIfscCode).trim().toUpperCase() : "",
       bankName: data.bankName || "",
       bankDetailsLocked: data.bankDetailsLocked || false,
       bankEditRequested: data.bankEditRequested || false,
@@ -533,6 +533,18 @@ export const dataStore = {
       if (updatePayload.customPermissions !== undefined) {
         updatePayload.customPermissions = normalizeUserPermissions(updatePayload.customPermissions);
       }
+    }
+
+    // Normalize uppercase PAN & IFSC codes cleanly
+    if (updatePayload.panNumber !== undefined) {
+      updatePayload.panNumber = updatePayload.panNumber
+        ? String(updatePayload.panNumber).trim().toUpperCase()
+        : "";
+    }
+    if (updatePayload.bankIfscCode !== undefined) {
+      updatePayload.bankIfscCode = updatePayload.bankIfscCode
+        ? String(updatePayload.bankIfscCode).trim().toUpperCase()
+        : "";
     }
 
     // Normalize numeric & date fields cleanly for Prisma
@@ -783,7 +795,7 @@ export const dataStore = {
   },
 
   // LEAVE POLICIES & BALANCES
-  async getLeavePolicies() {
+  async getLeavePolicies({ activeOnly = false } = {}) {
     if (await isPrismaAvailable()) {
       try {
         const count = await prisma.leaveTypePolicy.count();
@@ -797,6 +809,7 @@ export const dataStore = {
                 defaultDaysPerYear: pol.defaultDaysPerYear,
                 description: pol.description,
                 color: pol.color,
+                isActive: true,
               },
             }).catch(() => {});
           }
@@ -813,17 +826,20 @@ export const dataStore = {
                 defaultDaysPerYear: 0,
                 description: "Official company on-duty work, external client visits, conferences, or offsite assignments with no quota limit.",
                 color: "sky",
+                isActive: true,
               },
             }).catch(() => {});
           }
         }
 
         const dbPolicies = await prisma.leaveTypePolicy.findMany({
+          ...(activeOnly ? { where: { isActive: true } } : {}),
           orderBy: { createdAt: "asc" },
         });
         if (dbPolicies && dbPolicies.length > 0) {
           return dbPolicies.map((p) => ({
             ...p,
+            isActive: p.isActive !== false,
             isUnlimited: p.code === "OD" || p.name === "On Duty Leave" || p.name === "In Duty Leave" || (p.defaultDaysPerYear === 0 && p.code !== "CO"),
           }));
         }
@@ -831,15 +847,19 @@ export const dataStore = {
         console.warn("Prisma getLeavePolicies fallback:", err.message);
       }
     }
-    return (globalMemory.__ERP_POLICIES__ || []).map((p) => ({
-      ...p,
-      isUnlimited: p.code === "OD" || p.name === "On Duty Leave" || p.name === "In Duty Leave" || (p.defaultDaysPerYear === 0 && p.code !== "CO"),
-    }));
+    return (globalMemory.__ERP_POLICIES__ || [])
+      .filter((p) => (activeOnly ? p.isActive !== false : true))
+      .map((p) => ({
+        ...p,
+        isActive: p.isActive !== false,
+        isUnlimited: p.code === "OD" || p.name === "On Duty Leave" || p.name === "In Duty Leave" || (p.defaultDaysPerYear === 0 && p.code !== "CO"),
+      }));
   },
 
   async addLeavePolicy(data) {
     const isUnlimited = !!data.isUnlimited || data.code === "OD" || data.name === "On Duty Leave";
     const defaultDays = isUnlimited ? 0 : data.defaultDaysPerYear !== undefined ? parseFloat(data.defaultDaysPerYear) : 10;
+    const isActive = data.isActive !== undefined ? Boolean(data.isActive) : true;
     const newPolicy = {
       id: "policy-" + Date.now(),
       name: data.name.trim(),
@@ -847,6 +867,7 @@ export const dataStore = {
       defaultDaysPerYear: isNaN(defaultDays) ? 0 : defaultDays,
       description: data.description || "",
       color: data.color || "indigo",
+      isActive,
       isUnlimited,
     };
 
@@ -859,6 +880,7 @@ export const dataStore = {
             defaultDaysPerYear: newPolicy.defaultDaysPerYear,
             description: newPolicy.description,
             color: newPolicy.color,
+            isActive: newPolicy.isActive,
           },
         });
 
@@ -939,6 +961,7 @@ export const dataStore = {
               defaultDaysPerYear: isNaN(newDays) ? 0 : newDays,
               description: data.description !== undefined ? data.description : existing.description,
               color: data.color || existing.color,
+              isActive: data.isActive !== undefined ? Boolean(data.isActive) : existing.isActive !== false,
             },
           });
 
@@ -994,6 +1017,7 @@ export const dataStore = {
       defaultDaysPerYear: isNaN(newDays) ? 0 : newDays,
       description: data.description !== undefined ? data.description : oldPolicy.description,
       color: data.color || oldPolicy.color,
+      isActive: data.isActive !== undefined ? Boolean(data.isActive) : oldPolicy.isActive !== false,
       isUnlimited,
     };
 
@@ -1066,7 +1090,7 @@ export const dataStore = {
       );
       if (!needsCheck) return;
 
-      const [holidays, calendarSetting, approvedLeaves, balances] = await Promise.all([
+      const [holidays, calendarSetting, approvedLeaves, balances, activePolicies] = await Promise.all([
         this.getHolidays(year),
         this.getCalendarSetting(),
         prisma.leaveRequest.findMany({
@@ -1076,14 +1100,17 @@ export const dataStore = {
           where: { userId, year },
           orderBy: { leaveType: "asc" },
         }),
+        prisma.leaveTypePolicy.findMany({ where: { isActive: true } }),
       ]);
 
       if (!balances || balances.length === 0) return;
 
+      const activePolicyNames = new Set(activePolicies.map((p) => p.name));
       const offRule = calendarSetting?.weeklyOffDay || "SUNDAY";
       const holidayMap = new Map(holidays.map((h) => [h.date, h]));
 
       const isNonDeductiblePolicy = (name) =>
+        (activePolicyNames.size > 0 && !activePolicyNames.has(name)) ||
         name === "On Duty Leave" ||
         name === "In Duty Leave" ||
         name === "Compensatory Off" ||
@@ -1194,7 +1221,7 @@ export const dataStore = {
   async getEmployeeBalances(userId, year = 2026) {
     if (await isPrismaAvailable()) {
       try {
-        const [compOffInfo, policies, existingBalances] = await Promise.all([
+        const [compOffInfo, allPolicies, existingBalances] = await Promise.all([
           this.calculateCompOffBalanceForUser(userId, year),
           prisma.leaveTypePolicy.findMany(),
           prisma.leaveBalance.findMany({
@@ -1203,8 +1230,11 @@ export const dataStore = {
           }),
         ]);
 
+        const activePolicies = allPolicies.filter((p) => p.isActive !== false);
+        const activePolicyNames = new Set(activePolicies.map((p) => p.name));
+
         const existingSet = new Set(existingBalances.map((b) => b.leaveType));
-        const missingRows = policies
+        const missingRows = activePolicies
           .filter((p) => !existingSet.has(p.name))
           .map((p) => ({
             userId,
@@ -1230,8 +1260,12 @@ export const dataStore = {
           orderBy: { leaveType: "asc" },
         });
 
-        if (dbBalances && dbBalances.length > 0) {
-          return dbBalances.map((bal) => {
+        const visibleBalances = (dbBalances || []).filter((b) =>
+          activePolicyNames.has(b.leaveType)
+        );
+
+        if (visibleBalances.length > 0 || activePolicies.length === 0) {
+          return visibleBalances.map((bal) => {
             const isUnlimited = bal.leaveType === "On Duty Leave" || bal.leaveType === "In Duty Leave";
             const isCompOff = bal.leaveType === "Compensatory Off" || bal.leaveType === "Comp Off";
             return {
@@ -1250,11 +1284,16 @@ export const dataStore = {
 
     const compOffInfo = await this.calculateCompOffBalanceForUser(userId, year);
 
+    const activeMemPolicies = (globalMemory.__ERP_POLICIES__ || []).filter(
+      (p) => p.isActive !== false
+    );
+    const activeMemNames = new Set(activeMemPolicies.map((p) => p.name));
+
     let balances = (globalMemory.__ERP_BALANCES__ || []).filter(
       (b) => b.userId === userId && b.year === year
     );
 
-    (globalMemory.__ERP_POLICIES__ || []).forEach((policy) => {
+    activeMemPolicies.forEach((policy) => {
       let b = balances.find((x) => x.leaveType === policy.name);
       if (!b) {
         const newBal = {
@@ -1273,7 +1312,9 @@ export const dataStore = {
       }
     });
 
-    return balances.map((bal) => {
+    return balances
+      .filter((b) => activeMemNames.has(b.leaveType))
+      .map((bal) => {
       const isUnlimited = bal.leaveType === "On Duty Leave" || bal.leaveType === "In Duty Leave";
       const isCompOff = bal.leaveType === "Compensatory Off" || bal.leaveType === "Comp Off";
       return {
@@ -1401,11 +1442,12 @@ export const dataStore = {
 
         const startFmt = new Date(created.startDate).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
         const endFmt = new Date(created.endDate).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-        notifyAdmins({
+        await notifyAdmins({
           title: "New Leave Application",
           message: `${created.user?.name || "An employee"} (${created.user?.employeeId || ""}) applied for ${daysCount} day(s) of ${data.leaveType} (${startFmt}${startFmt !== endFmt ? ` - ${endFmt}` : ""}).`,
           type: "LEAVE_SUBMITTED",
           link: "/admin/leaves",
+          skipEmail: true,
         }).catch(() => {});
 
         const adminUsers = await prisma.user.findMany({
@@ -1534,7 +1576,7 @@ export const dataStore = {
           }
 
           if (status === "APPROVED" || status === "REJECTED") {
-            notifyUser({
+            await notifyUser({
               userId: leave.userId,
               title: status === "APPROVED" ? "Leave Request Approved" : "Leave Request Rejected",
               message: `Your ${leave.leaveType} request (${leave.daysCount} day(s)) was ${
@@ -2189,7 +2231,7 @@ export const dataStore = {
           },
         });
         const dateFmt = new Date(created.date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-        notifyAdmins({
+        await notifyAdmins({
           title: "New Comp Off Claim",
           message: `${created.user?.name || "An employee"} (${created.user?.employeeId || ""}) claimed +1 Comp Off for duty on ${dateFmt} (${newClaim.hoursWorked} hrs).`,
           type: "COMPOFF_SUBMITTED",
@@ -2236,7 +2278,7 @@ export const dataStore = {
 
         if (status === "APPROVED" || status === "REJECTED") {
           const dateFmt = new Date(updated.date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-          notifyUser({
+          await notifyUser({
             userId: updated.userId,
             title: status === "APPROVED" ? "Comp Off Approved (+1 Day)" : "Comp Off Claim Rejected",
             message: `Your Comp Off claim for ${dateFmt} was ${

@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import DashboardShell from "@/components/DashboardShell";
 import ProfilePhotoModal from "@/components/ProfilePhotoModal";
+import DocumentViewerModal from "@/components/DocumentViewerModal";
 import { useAuth } from "@/context/AuthContext";
 import {
   User,
@@ -32,11 +33,13 @@ import {
   Trash2,
   ExternalLink,
   ShieldAlert,
+  Download,
 } from "lucide-react";
 
 export default function EmployeeProfilePage() {
   const { currentUser, updateUserProfile } = useAuth();
   const [isPhotoModalOpen, setIsPhotoModalOpen] = useState(false);
+  const [viewingDocument, setViewingDocument] = useState(null);
 
   const [formData, setFormData] = useState({
     name: "",
@@ -68,6 +71,7 @@ export default function EmployeeProfilePage() {
   });
 
   const [isSaving, setIsSaving] = useState(false);
+  const [savingSection, setSavingSection] = useState(null);
   const [isRequestingBankUnlock, setIsRequestingBankUnlock] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
@@ -85,12 +89,12 @@ export default function EmployeeProfilePage() {
         maritalStatus: currentUser.maritalStatus || "Single",
         bloodGroup: currentUser.bloodGroup || "O+",
         aadharNumber: currentUser.aadharNumber || "",
-        panNumber: currentUser.panNumber || "",
+        panNumber: (currentUser.panNumber || "").toUpperCase(),
         residentialAddress: currentUser.residentialAddress || currentUser.address || "",
         communicationAddress: currentUser.communicationAddress || currentUser.residentialAddress || "",
         bankAccountName: currentUser.bankAccountName || currentUser.name || "",
         bankAccountNumber: currentUser.bankAccountNumber || "",
-        bankIfscCode: currentUser.bankIfscCode || "",
+        bankIfscCode: (currentUser.bankIfscCode || "").toUpperCase(),
         bankName: currentUser.bankName || "",
         emergencyContact: currentUser.emergencyContact || "",
         bio: currentUser.bio || "",
@@ -108,7 +112,11 @@ export default function EmployeeProfilePage() {
 
   const handleChange = (e) => {
     const { name, value } = e.target;
-    setFormData((prev) => ({ ...prev, [name]: value }));
+    const nextValue =
+      name === "panNumber" || name === "bankIfscCode"
+        ? value.toUpperCase()
+        : value;
+    setFormData((prev) => ({ ...prev, [name]: nextValue }));
   };
 
   const MAX_DOCUMENT_SIZE_BYTES = 512 * 1024; // 512 KB max per uploaded document
@@ -139,7 +147,7 @@ export default function EmployeeProfilePage() {
         [urlKey]: reader.result,
         [nameKey]: file.name,
       }));
-      setSuccessMessage(`Document "${file.name}" attached successfully! Remember to click "Save Profile Changes".`);
+      setSuccessMessage(`Document "${file.name}" attached! Remember to click the Save button below to persist it.`);
       setTimeout(() => setSuccessMessage(""), 4000);
     };
     reader.readAsDataURL(file);
@@ -175,84 +183,164 @@ export default function EmployeeProfilePage() {
     }
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const handleSaveSection = async (sectionId) => {
+    if (!currentUser?.id) return;
     setIsSaving(true);
+    setSavingSection(sectionId);
     setSuccessMessage("");
     setErrorMessage("");
 
-    // COMPULSORY CONTACT DETAILS VALIDATION
-    if (!formData.phone || formData.phone.trim().length < 8) {
-      setErrorMessage("Phone / Contact Number is compulsory. Please provide a valid phone number.");
-      setIsSaving(false);
-      setActiveTab("personal");
-      return;
-    }
+    let payload = { isEmployeeSelfEdit: true };
+    let sectionTitle = "Profile";
 
-    if (!formData.personalEmail || !formData.personalEmail.includes("@")) {
-      setErrorMessage("Personal Email Address is compulsory. Please provide your personal email.");
-      setIsSaving(false);
-      setActiveTab("personal");
-      return;
-    }
-
-    if (!formData.residentialAddress || formData.residentialAddress.trim().length < 5) {
-      setErrorMessage("Permanent Residential Address is compulsory. Please provide your complete address.");
-      setIsSaving(false);
-      setActiveTab("address");
-      return;
-    }
-
-    if (!formData.communicationAddress || formData.communicationAddress.trim().length < 5) {
-      setErrorMessage("Communication / Current Address is compulsory.");
-      setIsSaving(false);
-      setActiveTab("address");
-      return;
-    }
-
-    if (!formData.emergencyContact || formData.emergencyContact.trim().length < 3) {
-      setErrorMessage("Emergency Contact details are compulsory. Please provide an emergency contact name and phone.");
-      setIsSaving(false);
-      setActiveTab("personal");
-      return;
+    if (sectionId === "personal") {
+      sectionTitle = "Personal & Contact Info";
+      if (!formData.phone || formData.phone.trim().length < 8) {
+        setErrorMessage("Phone / Contact Number is compulsory. Please provide a valid phone number.");
+        setIsSaving(false);
+        setSavingSection(null);
+        return;
+      }
+      if (!formData.personalEmail || !formData.personalEmail.includes("@")) {
+        setErrorMessage("Personal Email Address is compulsory. Please provide your personal email.");
+        setIsSaving(false);
+        setSavingSection(null);
+        return;
+      }
+      if (!formData.emergencyContact || formData.emergencyContact.trim().length < 3) {
+        setErrorMessage("Emergency Contact details are compulsory. Please provide an emergency contact name and phone.");
+        setIsSaving(false);
+        setSavingSection(null);
+        return;
+      }
+      payload = {
+        ...payload,
+        personalEmail: formData.personalEmail,
+        phone: formData.phone,
+        emergencyContact: formData.emergencyContact,
+        dob: formData.dob,
+        gender: formData.gender,
+        maritalStatus: formData.maritalStatus,
+        bloodGroup: formData.bloodGroup,
+        resumeUrl: formData.resumeUrl,
+        resumeName: formData.resumeName,
+        bio: formData.bio,
+      };
+    } else if (sectionId === "kyc") {
+      sectionTitle = "Aadhaar, PAN & Identity";
+      const cleanPan = (formData.panNumber || "").trim().toUpperCase();
+      payload = {
+        ...payload,
+        aadharNumber: formData.aadharNumber,
+        panNumber: cleanPan,
+        aadharDocUrl: formData.aadharDocUrl,
+        aadharDocName: formData.aadharDocName,
+        panDocUrl: formData.panDocUrl,
+        panDocName: formData.panDocName,
+      };
+    } else if (sectionId === "address") {
+      sectionTitle = "Residential & Communication Addresses";
+      if (!formData.residentialAddress || formData.residentialAddress.trim().length < 5) {
+        setErrorMessage("Permanent Residential Address is compulsory. Please provide your complete address.");
+        setIsSaving(false);
+        setSavingSection(null);
+        return;
+      }
+      if (!formData.communicationAddress || formData.communicationAddress.trim().length < 5) {
+        setErrorMessage("Communication / Current Address is compulsory.");
+        setIsSaving(false);
+        setSavingSection(null);
+        return;
+      }
+      payload = {
+        ...payload,
+        residentialAddress: formData.residentialAddress,
+        communicationAddress: formData.communicationAddress,
+      };
+    } else if (sectionId === "bank") {
+      sectionTitle = "Salary & Bank Account";
+      if (isBankLocked) {
+        setErrorMessage("Bank details are locked. Please click 'Request Admin to Unlock' before modifying.");
+        setIsSaving(false);
+        setSavingSection(null);
+        return;
+      }
+      payload = {
+        ...payload,
+        bankAccountName: formData.bankAccountName,
+        bankName: formData.bankName,
+        bankAccountNumber: formData.bankAccountNumber,
+        bankIfscCode: (formData.bankIfscCode || "").trim().toUpperCase(),
+        bankDocUrl: formData.bankDocUrl,
+        bankDocName: formData.bankDocName,
+      };
+    } else if (sectionId === "employment") {
+      sectionTitle = "Employment & CTC";
+      payload = {
+        ...payload,
+        bio: formData.bio,
+      };
     }
 
     try {
       const res = await fetch(`/api/employees/${currentUser.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...formData,
-          isEmployeeSelfEdit: true,
-        }),
+        body: JSON.stringify(payload),
       });
 
       const result = await res.json();
       if (res.ok && result.success && result.data) {
         updateUserProfile(result.data);
-        setSuccessMessage("Saved! Your profile details and attached documents are now saved to the database.");
-        if (typeof window !== "undefined") {
-          window.scrollTo({ top: 0, behavior: "smooth" });
-        }
+        setSuccessMessage(`Saved! Your ${sectionTitle} section has been saved to the database.`);
         setTimeout(() => setSuccessMessage(""), 6000);
       } else {
-        setErrorMessage(result.error || "Failed to update profile. Please try again.");
-        if (typeof window !== "undefined") {
-          window.scrollTo({ top: 0, behavior: "smooth" });
-        }
+        setErrorMessage(result.error || `Failed to save ${sectionTitle}. Please try again.`);
       }
     } catch (err) {
-      setErrorMessage("An unexpected error occurred while saving profile.");
-      if (typeof window !== "undefined") {
-        window.scrollTo({ top: 0, behavior: "smooth" });
-      }
+      setErrorMessage(`An unexpected error occurred while saving ${sectionTitle}.`);
     } finally {
       setIsSaving(false);
+      setSavingSection(null);
     }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    await handleSaveSection(activeTab);
   };
 
   const isBankLocked = currentUser?.bankDetailsLocked === true;
   const isBankEditRequested = currentUser?.bankEditRequested === true;
+
+  const renderSectionSaveFooter = (sectionId, buttonText, hintText) => (
+    <div className="pt-5 border-t border-slate-100 space-y-3">
+      {successMessage && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>{successMessage}</span>
+        </div>
+      )}
+      {errorMessage && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+          <span>{errorMessage}</span>
+        </div>
+      )}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <span className="text-xs text-slate-500 font-medium">{hintText}</span>
+        <button
+          type="button"
+          onClick={() => handleSaveSection(sectionId)}
+          disabled={isSaving}
+          className="flex items-center justify-center gap-2 px-6 py-2.5 bg-linear-to-r from-rose-800 to-rose-900 hover:from-rose-700 hover:to-rose-800 text-white font-bold text-xs sm:text-sm rounded-xl shadow-md shadow-rose-950/20 transition-all disabled:opacity-60 cursor-pointer"
+        >
+          <Save className="w-4 h-4" />
+          <span>{savingSection === sectionId ? "Saving..." : buttonText}</span>
+        </button>
+      </div>
+    </div>
+  );
 
   return (
     <DashboardShell>
@@ -388,7 +476,12 @@ export default function EmployeeProfilePage() {
             return (
               <button
                 key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
+                type="button"
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setSuccessMessage("");
+                  setErrorMessage("");
+                }}
                 className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
                   active
                     ? "bg-rose-900 text-white shadow-xs"
@@ -610,15 +703,31 @@ export default function EmployeeProfilePage() {
 
                   <div className="flex items-center gap-2">
                     {formData.resumeUrl && (
-                      <a
-                        href={formData.resumeUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="px-3 py-1.5 bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-1.5 transition shadow-2xs"
-                      >
-                        <Eye className="w-3.5 h-3.5 text-slate-600" />
-                        <span>View / Download</span>
-                      </a>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setViewingDocument({
+                              title: "Resume / Curriculum Vitae (CV)",
+                              name: formData.resumeName || "Employee_Resume.pdf",
+                              url: formData.resumeUrl,
+                            })
+                          }
+                          className="px-3 py-1.5 bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-1.5 transition shadow-2xs cursor-pointer"
+                          title="View Resume"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-slate-600" />
+                          <span>View</span>
+                        </button>
+                        <a
+                          href={formData.resumeUrl}
+                          download={formData.resumeName || "Employee_Resume.pdf"}
+                          className="p-1.5 bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-slate-700 transition shadow-2xs"
+                          title="Download Resume"
+                        >
+                          <Download className="w-3.5 h-3.5 text-slate-600" />
+                        </a>
+                      </>
                     )}
 
                     <label className="px-3.5 py-1.5 bg-rose-900 hover:bg-rose-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-xs">
@@ -660,6 +769,12 @@ export default function EmployeeProfilePage() {
                   className="w-full text-sm bg-white border border-slate-200 rounded-xl p-3.5 text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-rose-500 font-medium"
                 />
               </div>
+
+              {renderSectionSaveFooter(
+                "personal",
+                "Save Personal & Contact Info",
+                "Save your contact details, demographics, bio, and resume."
+              )}
             </div>
           )}
 
@@ -711,15 +826,31 @@ export default function EmployeeProfilePage() {
 
                     <div className="flex items-center gap-2">
                       {formData.aadharDocUrl && (
-                        <a
-                          href={formData.aadharDocUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="px-3 py-1.5 bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-1 shadow-2xs"
-                        >
-                          <Eye className="w-3.5 h-3.5 text-slate-600" />
-                          <span>View</span>
-                        </a>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setViewingDocument({
+                                title: "Aadhaar Card Document",
+                                name: formData.aadharDocName || "Aadhaar_Card.pdf",
+                                url: formData.aadharDocUrl,
+                              })
+                            }
+                            className="px-2.5 py-1.5 bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-1 shadow-2xs cursor-pointer"
+                            title="View Aadhaar Document"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-slate-600" />
+                            <span>View</span>
+                          </button>
+                          <a
+                            href={formData.aadharDocUrl}
+                            download={formData.aadharDocName || "Aadhaar_Card"}
+                            className="p-1.5 bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-slate-700 shadow-2xs"
+                            title="Download Aadhaar Document"
+                          >
+                            <Download className="w-3.5 h-3.5 text-slate-600" />
+                          </a>
+                        </>
                       )}
                       <label className="px-3 py-1.5 bg-rose-900 hover:bg-rose-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-xs">
                         <Upload className="w-3.5 h-3.5" />
@@ -765,7 +896,7 @@ export default function EmployeeProfilePage() {
                     <input
                       type="text"
                       name="panNumber"
-                      value={formData.panNumber}
+                      value={(formData.panNumber || "").toUpperCase()}
                       onChange={handleChange}
                       placeholder="ABCDE1234F"
                       maxLength={10}
@@ -781,15 +912,31 @@ export default function EmployeeProfilePage() {
 
                     <div className="flex items-center gap-2">
                       {formData.panDocUrl && (
-                        <a
-                          href={formData.panDocUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="px-3 py-1.5 bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-1 shadow-2xs"
-                        >
-                          <Eye className="w-3.5 h-3.5 text-slate-600" />
-                          <span>View</span>
-                        </a>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setViewingDocument({
+                                title: "PAN Card Document",
+                                name: formData.panDocName || "PAN_Card.pdf",
+                                url: formData.panDocUrl,
+                              })
+                            }
+                            className="px-2.5 py-1.5 bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-1 shadow-2xs cursor-pointer"
+                            title="View PAN Document"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-slate-600" />
+                            <span>View</span>
+                          </button>
+                          <a
+                            href={formData.panDocUrl}
+                            download={formData.panDocName || "PAN_Card"}
+                            className="p-1.5 bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-slate-700 shadow-2xs"
+                            title="Download PAN Document"
+                          >
+                            <Download className="w-3.5 h-3.5 text-slate-600" />
+                          </a>
+                        </>
                       )}
                       <label className="px-3 py-1.5 bg-rose-900 hover:bg-rose-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-xs">
                         <Upload className="w-3.5 h-3.5" />
@@ -814,6 +961,12 @@ export default function EmployeeProfilePage() {
                   </div>
                 </div>
               </div>
+
+              {renderSectionSaveFooter(
+                "kyc",
+                "Save Aadhaar, PAN & Identity",
+                "Save your 12-digit Aadhaar, uppercase PAN, and KYC document copies."
+              )}
             </div>
           )}
 
@@ -878,6 +1031,12 @@ export default function EmployeeProfilePage() {
                   <p className="text-[11px] text-slate-400 mt-1">Current address where employee resides.</p>
                 </div>
               </div>
+
+              {renderSectionSaveFooter(
+                "address",
+                "Save Address Details",
+                "Save your permanent residential and present communication addresses."
+              )}
             </div>
           )}
 
@@ -1066,15 +1225,31 @@ export default function EmployeeProfilePage() {
 
                   <div className="flex items-center gap-2">
                     {formData.bankDocUrl && (
-                      <a
-                        href={formData.bankDocUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="px-3 py-1.5 bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-1.5 shadow-2xs"
-                      >
-                        <Eye className="w-3.5 h-3.5 text-slate-600" />
-                        <span>View Document</span>
-                      </a>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setViewingDocument({
+                              title: "Bank Verification Document",
+                              name: formData.bankDocName || "Cancelled_Cheque.pdf",
+                              url: formData.bankDocUrl,
+                            })
+                          }
+                          className="px-2.5 py-1.5 bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                          title="View Bank Document"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-slate-600" />
+                          <span>View</span>
+                        </button>
+                        <a
+                          href={formData.bankDocUrl}
+                          download={formData.bankDocName || "Cancelled_Cheque"}
+                          className="p-1.5 bg-white border border-slate-200 hover:border-slate-300 rounded-xl text-slate-700 shadow-2xs"
+                          title="Download Bank Document"
+                        >
+                          <Download className="w-3.5 h-3.5 text-slate-600" />
+                        </a>
+                      </>
                     )}
 
                     {!isBankLocked && (
@@ -1102,6 +1277,14 @@ export default function EmployeeProfilePage() {
                   </div>
                 </div>
               </div>
+
+              {renderSectionSaveFooter(
+                "bank",
+                "Save Salary & Bank Account",
+                isBankLocked
+                  ? "Bank account details are locked; request Admin unlock to modify."
+                  : "Save your bank account details and cancelled cheque / passbook."
+              )}
             </div>
           )}
 
@@ -1192,40 +1375,20 @@ export default function EmployeeProfilePage() {
                   </div>
                 </div>
               </div>
+
+              {renderSectionSaveFooter(
+                "employment",
+                "Save Employment & CTC",
+                "Save and verify your employment profile and compensation details."
+              )}
             </div>
           )}
-
-          {/* Save Action Floating / Bottom Bar */}
-          <div className="space-y-3 pt-4 border-t border-slate-200">
-            {successMessage && (
-              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>{successMessage}</span>
-              </div>
-            )}
-            {errorMessage && (
-              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                <span>{errorMessage}</span>
-              </div>
-            )}
-
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <span className="text-xs text-slate-500 font-medium">
-                Ensure contact details and KYC documents are accurate before saving.
-              </span>
-
-              <button
-                type="submit"
-                disabled={isSaving}
-                className="flex items-center justify-center gap-2 px-7 py-3 bg-linear-to-r from-rose-800 to-rose-900 hover:from-rose-700 hover:to-rose-800 text-white font-bold text-sm rounded-xl shadow-md shadow-rose-950/20 transition-all disabled:opacity-60 cursor-pointer"
-              >
-                <Save className="w-4 h-4" />
-                <span>{isSaving ? "Saving Profile..." : "Save Profile Changes"}</span>
-              </button>
-            </div>
-          </div>
         </form>
+
+        <DocumentViewerModal
+          doc={viewingDocument}
+          onClose={() => setViewingDocument(null)}
+        />
       </div>
     </DashboardShell>
   );

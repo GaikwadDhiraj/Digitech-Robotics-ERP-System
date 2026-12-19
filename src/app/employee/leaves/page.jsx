@@ -68,7 +68,15 @@ export default function EmployeeLeavePage() {
       const balancesData = await balancesRes.json();
 
       if (leavesData.success) setLeaves(leavesData.data);
-      if (balancesData.success) setBalances(balancesData.data);
+      if (balancesData.success) {
+        setBalances(balancesData.data);
+        if (
+          balancesData.data.length > 0 &&
+          !balancesData.data.some((b) => b.leaveType === formData.leaveType)
+        ) {
+          setFormData((prev) => ({ ...prev, leaveType: balancesData.data[0].leaveType }));
+        }
+      }
     } catch (err) {
       console.error("Failed to load leave records:", err);
     } finally {
@@ -396,13 +404,7 @@ export default function EmployeeLeavePage() {
                         );
                       })
                     ) : (
-                      <>
-                        <option value="Casual Leave">Casual Leave</option>
-                        <option value="Sick Leave">Sick Leave</option>
-                        <option value="Annual Leave">Annual Leave</option>
-                        <option value="Emergency Leave">Emergency Leave</option>
-                        <option value="On Duty Leave">On Duty Leave (No Limit)</option>
-                      </>
+                      <option value="">No active leave policies available</option>
                     )}
                   </select>
                 </div>

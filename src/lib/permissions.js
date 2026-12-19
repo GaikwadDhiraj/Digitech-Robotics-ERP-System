@@ -24,7 +24,22 @@ export const PERMISSION_GROUPS = [
       {
         key: "employees_view",
         label: "View Employee Data",
-        description: "View staff directory, full employee profiles, designations, and contact info.",
+        description: "View staff directory, basic employee profiles, designations, and contact info.",
+      },
+      {
+        key: "employees_view_bank",
+        label: "View Bank Account Details",
+        description: "View employee bank account holder, bank name, account number, IFSC, and bank verification documents.",
+      },
+      {
+        key: "employees_view_salary",
+        label: "View Employment & CTC (Salary)",
+        description: "View employee annual salary / CTC figures and payroll compensation data.",
+      },
+      {
+        key: "employees_view_kyc",
+        label: "View KYC & Uploaded Documents",
+        description: "View Aadhaar, PAN card numbers, addresses, and uploaded Resume / KYC documents.",
       },
       {
         key: "employees_create",
@@ -382,6 +397,9 @@ export function computeUserPermissions(user, departments = []) {
     if (pathname.startsWith("/admin/employees")) {
       return (
         can("employees_view") ||
+        can("employees_view_bank") ||
+        can("employees_view_salary") ||
+        can("employees_view_kyc") ||
         can("employees_create") ||
         can("employees_edit") ||
         can("employees_delete") ||
