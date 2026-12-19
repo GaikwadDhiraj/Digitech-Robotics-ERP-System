@@ -416,9 +416,21 @@ export const dataStore = {
         },
       });
 
-      await sendNewEmployeeWelcomeEmail(created).catch((e) =>
-        console.warn("Welcome email warning:", e?.message)
-      );
+      await Promise.allSettled([
+        notifyUser({
+          userId: created.id,
+          recipientEmail: created.email,
+          recipientName: created.name,
+          title: "Welcome to Digitech Robotics ERP",
+          message: `Your official account (${created.employeeId}) is ready. Please complete your personal, KYC, address, and bank details in Employee Profile first.`,
+          type: "ACCOUNT_WELCOME",
+          link: "/employee/profile",
+          skipEmail: true,
+        }),
+        sendNewEmployeeWelcomeEmail(created).catch((e) =>
+          console.warn("Welcome email warning:", e?.message)
+        ),
+      ]);
 
       return created;
     }
@@ -440,7 +452,19 @@ export const dataStore = {
       });
     });
 
-    await sendNewEmployeeWelcomeEmail(newEmp).catch(() => {});
+    await Promise.allSettled([
+      notifyUser({
+        userId: newEmp.id,
+        recipientEmail: newEmp.email,
+        recipientName: newEmp.name,
+        title: "Welcome to Digitech Robotics ERP",
+        message: `Your official account (${newEmp.employeeId}) is ready. Please complete your personal, KYC, address, and bank details in Employee Profile first.`,
+        type: "ACCOUNT_WELCOME",
+        link: "/employee/profile",
+        skipEmail: true,
+      }),
+      sendNewEmployeeWelcomeEmail(newEmp).catch(() => {}),
+    ]);
 
     return newEmp;
   },
@@ -615,6 +639,18 @@ export const dataStore = {
             where: { id },
             data: { status: newStatus },
           });
+          await notifyUser({
+            userId: updated.id,
+            recipientEmail: updated.email,
+            recipientName: updated.name,
+            title: newStatus === "ACTIVE" ? "ERP Account Activated" : "ERP Account Deactivated",
+            message:
+              newStatus === "ACTIVE"
+                ? `Your Digitech Robotics ERP profile (${updated.employeeId}) has been activated by Admin. You can now access your portal.`
+                : `Your Digitech Robotics ERP profile (${updated.employeeId}) has been deactivated by Admin.`,
+            type: newStatus === "ACTIVE" ? "ACCOUNT_ACTIVATED" : "ACCOUNT_DEACTIVATED",
+            link: "/employee",
+          }).catch(() => {});
           return updated;
         }
       } catch (err) {
@@ -627,7 +663,20 @@ export const dataStore = {
     const newStatus = current === "ACTIVE" ? "INACTIVE" : "ACTIVE";
     globalMemory.__ERP_EMPLOYEES__[index].status = newStatus;
     globalMemory.__ERP_EMPLOYEES__[index].updatedAt = new Date().toISOString();
-    return globalMemory.__ERP_EMPLOYEES__[index];
+    const memUpdated = globalMemory.__ERP_EMPLOYEES__[index];
+    await notifyUser({
+      userId: memUpdated.id,
+      recipientEmail: memUpdated.email,
+      recipientName: memUpdated.name,
+      title: newStatus === "ACTIVE" ? "ERP Account Activated" : "ERP Account Deactivated",
+      message:
+        newStatus === "ACTIVE"
+          ? `Your Digitech Robotics ERP profile (${memUpdated.employeeId}) has been activated by Admin.`
+          : `Your Digitech Robotics ERP profile (${memUpdated.employeeId}) has been deactivated by Admin.`,
+      type: newStatus === "ACTIVE" ? "ACCOUNT_ACTIVATED" : "ACCOUNT_DEACTIVATED",
+      link: "/employee",
+    }).catch(() => {});
+    return memUpdated;
   },
 
   async deleteEmployee(id) {
@@ -1442,23 +1491,25 @@ export const dataStore = {
 
         const startFmt = new Date(created.startDate).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
         const endFmt = new Date(created.endDate).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-        await notifyAdmins({
-          title: "New Leave Application",
-          message: `${created.user?.name || "An employee"} (${created.user?.employeeId || ""}) applied for ${daysCount} day(s) of ${data.leaveType} (${startFmt}${startFmt !== endFmt ? ` - ${endFmt}` : ""}).`,
-          type: "LEAVE_SUBMITTED",
-          link: "/admin/leaves",
-          skipEmail: true,
-        }).catch(() => {});
-
         const adminUsers = await prisma.user.findMany({
           where: { role: "ADMIN", status: "ACTIVE" },
           select: { email: true },
         }).catch(() => []);
-        await sendLeaveApplicationAdminEmail({
-          leave: created,
-          employee: created.user,
-          adminEmails: adminUsers.map((a) => a.email),
-        }).catch((e) => console.warn("Leave email warning:", e?.message));
+
+        await Promise.allSettled([
+          notifyAdmins({
+            title: "New Leave Application",
+            message: `${created.user?.name || "An employee"} (${created.user?.employeeId || ""}) applied for ${daysCount} day(s) of ${data.leaveType} (${startFmt}${startFmt !== endFmt ? ` - ${endFmt}` : ""}).`,
+            type: "LEAVE_SUBMITTED",
+            link: "/admin/leaves",
+            skipEmail: true,
+          }),
+          sendLeaveApplicationAdminEmail({
+            leave: created,
+            employee: created.user,
+            adminEmails: adminUsers.map((a) => a.email),
+          }).catch((e) => console.warn("Leave email warning:", e?.message)),
+        ]);
 
         return {
           ...created,
@@ -1475,7 +1526,7 @@ export const dataStore = {
     globalMemory.__ERP_LEAVES__.unshift(newLeave);
 
     const user = globalMemory.__ERP_EMPLOYEES__.find((e) => e.id === data.userId);
-    notifyAdmins({
+    await notifyAdmins({
       title: "New Leave Application",
       message: `${user?.name || "An employee"} applied for ${daysCount} day(s) of ${data.leaveType}.`,
       type: "LEAVE_SUBMITTED",
@@ -1578,6 +1629,8 @@ export const dataStore = {
           if (status === "APPROVED" || status === "REJECTED") {
             await notifyUser({
               userId: leave.userId,
+              recipientEmail: updated.user?.email,
+              recipientName: updated.user?.name,
               title: status === "APPROVED" ? "Leave Request Approved" : "Leave Request Rejected",
               message: `Your ${leave.leaveType} request (${leave.daysCount} day(s)) was ${
                 status === "APPROVED" ? "approved" : "rejected"
@@ -2280,6 +2333,8 @@ export const dataStore = {
           const dateFmt = new Date(updated.date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
           await notifyUser({
             userId: updated.userId,
+            recipientEmail: updated.user?.email,
+            recipientName: updated.user?.name,
             title: status === "APPROVED" ? "Comp Off Approved (+1 Day)" : "Comp Off Claim Rejected",
             message: `Your Comp Off claim for ${dateFmt} was ${
               status === "APPROVED"

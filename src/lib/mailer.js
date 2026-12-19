@@ -16,14 +16,20 @@ function getMailerConfig() {
   return { user, pass, host, port, secure, from };
 }
 
+let cachedPool = null;
+let cachedPoolKey = "";
+
 function createTransporter() {
   const cfg = getMailerConfig();
   if (!cfg.host || !cfg.user || !cfg.pass) {
     return null;
   }
-  return {
-    cfg,
-    transporter: nodemailer.createTransport({
+  const key = `${cfg.host}:${cfg.port}:${cfg.secure}:${cfg.user}`;
+  if (!cachedPool || cachedPoolKey !== key) {
+    cachedPool = nodemailer.createTransport({
+      pool: true,
+      maxConnections: 5,
+      maxMessages: 100,
       host: cfg.host,
       port: cfg.port,
       secure: cfg.secure,
@@ -31,15 +37,32 @@ function createTransporter() {
         user: cfg.user,
         pass: cfg.pass,
       },
-    }),
+    });
+    cachedPoolKey = key;
+  }
+  return {
+    cfg,
+    transporter: cachedPool,
   };
 }
 
+function normalizeEmailList(to) {
+  const list = Array.isArray(to) ? to : typeof to === "string" ? to.split(",") : [];
+  return Array.from(
+    new Set(
+      list
+        .map((e) => String(e || "").trim().toLowerCase())
+        .filter((e) => e.includes("@"))
+    )
+  );
+}
+
 export async function sendErpEmail({ to, subject, html, text }) {
-  const recipients = Array.isArray(to) ? to.filter(Boolean).join(", ") : to;
-  if (!recipients) {
-    return { sent: false, reason: "NO_RECIPIENT" };
+  const recipientList = normalizeEmailList(to);
+  if (recipientList.length === 0) {
+    return { sent: false, reason: "NO_VALID_RECIPIENT" };
   }
+  const recipients = recipientList.join(", ");
 
   const setup = createTransporter();
   if (!setup) {
@@ -57,7 +80,7 @@ export async function sendErpEmail({ to, subject, html, text }) {
       text: text || "",
       html,
     });
-    return { sent: true, messageId: info.messageId };
+    return { sent: true, messageId: info.messageId, recipients: recipientList };
   } catch (err) {
     console.error("[ERP Mailer] Failed to send email:", err.message);
     return { sent: false, reason: err.message };
@@ -218,8 +241,15 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-export async function sendNotificationEmail({ to, title, message, type = "INFO", link = "/" }) {
-  const recipients = Array.isArray(to) ? to.filter(Boolean) : [to].filter(Boolean);
+export async function sendNotificationEmail({
+  to,
+  recipientName = "",
+  title,
+  message,
+  type = "INFO",
+  link = "/",
+}) {
+  const recipients = normalizeEmailList(to);
   if (recipients.length === 0 || !title || !message) {
     return { sent: false, reason: "MISSING_FIELDS" };
   }
@@ -228,16 +258,20 @@ export async function sendNotificationEmail({ to, title, message, type = "INFO",
   const cleanLink = link && String(link).startsWith("/") ? link : `/${link || ""}`;
   const actionUrl = `${baseUrl}${cleanLink}`;
 
-  const isPositive = String(type).includes("APPROVED");
-  const isNegative = String(type).includes("REJECTED");
+  const isPositive = String(type).includes("APPROVED") || String(type).includes("ACTIVATED");
+  const isNegative = String(type).includes("REJECTED") || String(type).includes("DEACTIVATED");
   const badgeColor = isPositive ? "#065f46" : isNegative ? "#9f1239" : "#1e293b";
   const badgeLabel = String(type || "NOTIFICATION").replace(/_/g, " ");
+  const greeting = recipientName ? `Hello ${recipientName},` : "Hello,";
 
   const text = [
+    greeting,
+    ``,
     `${title}`,
     ``,
     `${message}`,
     ``,
+    `Sent to Official Email: ${recipients.join(", ")}`,
     `Open ERP Portal: ${actionUrl}`,
     ``,
     `Regards,`,
@@ -251,6 +285,7 @@ export async function sendNotificationEmail({ to, title, message, type = "INFO",
         <h2 style="margin:6px 0 0;font-size:18px;font-weight:800;">${escapeHtml(title)}</h2>
       </div>
       <div style="padding:22px 26px;color:#1e293b;font-size:14px;line-height:1.6;">
+        <p style="margin:0 0 10px;font-weight:600;">${escapeHtml(greeting)}</p>
         <div style="display:inline-block;padding:3px 10px;border-radius:999px;background:#f1f5f9;color:${badgeColor};font-size:11px;font-weight:700;margin-bottom:12px;">
           ${escapeHtml(badgeLabel)}
         </div>
@@ -261,6 +296,7 @@ export async function sendNotificationEmail({ to, title, message, type = "INFO",
           </a>
         </div>
         <p style="font-size:11px;color:#64748b;margin:0;">
+          Official Email Recipient: ${escapeHtml(recipients.join(", "))}<br/>
           Direct link: <a href="${actionUrl}" style="color:#9f1239;">${actionUrl}</a>
         </p>
       </div>

@@ -200,6 +200,8 @@ export async function notifyUser({
   link = "/",
   dedupeKey = null,
   skipEmail = false,
+  recipientEmail = null,
+  recipientName = "",
 }) {
   if (!userId || !title || !message) return null;
 
@@ -228,34 +230,44 @@ export async function notifyUser({
         },
       });
 
-      // Fire background push notification without blocking caller
-      sendPushToUser(userId, {
-        id: created.id,
-        title: created.title,
-        body: created.message,
-        type: created.type,
-        link: created.link || "/",
-        tag: dedupeKey || created.id,
-      }).catch(() => {});
-
-      // Mirror in-app notification to the user's official email
-      if (!skipEmail) {
-        const recipient = await prisma.user
-          .findUnique({
-            where: { id: userId },
-            select: { email: true },
-          })
-          .catch(() => null);
-        if (recipient?.email) {
+      const resolveOfficialRecipient = async () => {
+        if (skipEmail) return;
+        let officialEmail = recipientEmail;
+        let targetName = recipientName;
+        if (!officialEmail) {
+          const recipient = await prisma.user
+            .findUnique({
+              where: { id: userId },
+              select: { email: true, name: true },
+            })
+            .catch(() => null);
+          officialEmail = recipient?.email || "";
+          if (!targetName) targetName = recipient?.name || "";
+        }
+        if (officialEmail && officialEmail.includes("@")) {
           await sendNotificationEmail({
-            to: recipient.email,
+            to: officialEmail,
+            recipientName: targetName,
             title,
             message,
             type,
             link,
           }).catch(() => {});
         }
-      }
+      };
+
+      // Dispatch push notification and compulsory official email at the same time
+      await Promise.allSettled([
+        sendPushToUser(userId, {
+          id: created.id,
+          title: created.title,
+          body: created.message,
+          type: created.type,
+          link: created.link || "/",
+          tag: dedupeKey || created.id,
+        }),
+        resolveOfficialRecipient(),
+      ]);
 
       return {
         ...created,
@@ -293,9 +305,12 @@ export async function notifyUser({
 
   if (!skipEmail) {
     const memUser = (globalMemory.__ERP_EMPLOYEES__ || []).find((e) => e.id === userId);
-    if (memUser?.email) {
+    const officialEmail = recipientEmail || memUser?.email;
+    const targetName = recipientName || memUser?.name || "";
+    if (officialEmail && officialEmail.includes("@")) {
       await sendNotificationEmail({
-        to: memUser.email,
+        to: officialEmail,
+        recipientName: targetName,
         title,
         message,
         type,
@@ -320,7 +335,7 @@ export async function notifyAdmins({
     try {
       admins = await prisma.user.findMany({
         where: { role: "ADMIN", status: "ACTIVE" },
-        select: { id: true, email: true },
+        select: { id: true, email: true, name: true },
       });
     } catch (err) {
       console.warn("notifyAdmins query fallback:", err.message);
@@ -356,13 +371,14 @@ export async function notifyAdmins({
         ADMIN_EMAIL,
         ...admins.map((a) => a.email),
       ]
-        .filter(Boolean)
-        .map((e) => e.trim().toLowerCase())
+        .map((e) => String(e || "").trim().toLowerCase())
+        .filter((e) => e.includes("@"))
     );
     const recipients = Array.from(recipientSet);
     if (recipients.length > 0) {
       await sendNotificationEmail({
         to: recipients,
+        recipientName: "Administrator",
         title,
         message,
         type,
@@ -390,12 +406,12 @@ export async function ensureTomorrowHolidayNotifications(getHolidaysFn, force = 
 
     if (tomorrowHolidays.length === 0) return;
 
-    // Fetch all active users (Employees & Admins)
+    // Fetch all active users (Employees & Admins) including official emails
     let users = [];
     if (await isPrismaReady()) {
       users = await prisma.user.findMany({
         where: { status: "ACTIVE" },
-        select: { id: true, role: true },
+        select: { id: true, role: true, email: true, name: true },
       });
     } else {
       users = (globalMemory.__ERP_EMPLOYEES__ || []).filter((e) => e.status === "ACTIVE");
@@ -418,6 +434,8 @@ export async function ensureTomorrowHolidayNotifications(getHolidaysFn, force = 
         users.map((u) =>
           notifyUser({
             userId: u.id,
+            recipientEmail: u.email,
+            recipientName: u.name,
             title,
             message,
             type: "HOLIDAY_REMINDER",

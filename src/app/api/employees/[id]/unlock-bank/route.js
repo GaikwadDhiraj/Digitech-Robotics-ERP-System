@@ -15,6 +15,8 @@ export async function POST(request, { params }) {
 
     await notifyUser({
       userId: updated.id,
+      recipientEmail: updated.email,
+      recipientName: updated.name,
       title: "Bank Details Unlock Request Approved",
       message: `Your request to edit bank account details has been approved and unlocked by Admin. Please visit Employee Profile > Salary & Bank Account to update your bank information.`,
       type: "BANK_EDIT_APPROVED",
