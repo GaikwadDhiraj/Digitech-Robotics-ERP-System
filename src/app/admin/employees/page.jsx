@@ -75,6 +75,7 @@ export default function AdminEmployeesPage() {
   const [loadingLeaves, setLoadingLeaves] = useState(false);
 
   const [notification, setNotification] = useState({ type: "", message: "" });
+  const [modalError, setModalError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   // Form State with all profile fields
@@ -182,12 +183,43 @@ export default function AdminEmployeesPage() {
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
+  // Real-time Employee ID uniqueness check across entire company while typing
+  const normalizedTypedEmpId = (formData.employeeId || "").trim().toLowerCase();
+  const conflictingEmployee = normalizedTypedEmpId
+    ? (employees || []).find(
+        (e) =>
+          e.id !== editingEmployee?.id &&
+          (e.employeeId || "").trim().toLowerCase() === normalizedTypedEmpId
+      )
+    : null;
+
+  const openViewProfile = async (emp) => {
+    setViewingProfile(emp);
+    try {
+      const res = await fetch(`/api/employees/${emp.id}`);
+      const data = await res.json();
+      if (data.success && data.data) {
+        setViewingProfile(data.data);
+      }
+    } catch {
+      // Keep fallback cached emp if offline
+    }
+  };
+
   const openAddModal = () => {
     setEditingEmployee(null);
+    setModalError("");
     const joinToday = new Date().toISOString().substring(0, 10);
     const yearShort = (new Date(joinToday).getFullYear() % 100).toString().padStart(2, "0");
-    const count = employeeList.length + 1;
-    const generatedId = `DG-${yearShort}-${String(count).padStart(4, "0")}`;
+    let maxSeq = (employees || []).length;
+    for (const e of employees || []) {
+      const m = (e.employeeId || "").match(/(\d+)$/);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (n > maxSeq) maxSeq = n;
+      }
+    }
+    const generatedId = `DG-${yearShort}-${String(maxSeq + 1).padStart(4, "0")}`;
     const defaultDept = departmentsList.find((d) => d.name !== "Admin Department")?.name || "Robotics Engineering";
     setFormData({
       name: "",
@@ -248,6 +280,7 @@ export default function AdminEmployeesPage() {
 
   const openEditModal = (emp) => {
     setEditingEmployee(emp);
+    setModalError("");
     setFormData({
       name: emp.name || "",
       email: emp.email || "",
@@ -282,8 +315,15 @@ export default function AdminEmployeesPage() {
 
   const handleSaveEmployee = async (e) => {
     e.preventDefault();
+    setModalError("");
     if (!formData.name || !formData.email || !formData.designation) {
-      setNotification({ type: "error", message: "Please fill Name, Official Email, and Designation." });
+      setModalError("Please fill Name, Official Email, and Designation.");
+      return;
+    }
+    if (conflictingEmployee) {
+      setModalError(
+        `Employee ID "${formData.employeeId}" is already taken by ${conflictingEmployee.name}. Please enter a unique Employee ID.`
+      );
       return;
     }
 
@@ -304,7 +344,7 @@ export default function AdminEmployeesPage() {
           setIsAddEditModalOpen(false);
           refreshUsers();
         } else {
-          setNotification({ type: "error", message: result.error || "Failed to update employee." });
+          setModalError(result.error || "Failed to update employee.");
         }
       } else {
         // Add new employee
@@ -317,16 +357,16 @@ export default function AdminEmployeesPage() {
         if (result.success) {
           const successMsg = formData.role === "ADMIN"
             ? `Administrator ${formData.name} added successfully with Admin access!`
-            : `New employee ${formData.name} added successfully with designation.`;
+            : `New employee ${formData.name} added successfully! Login instructions mailed to ${formData.email}.`;
           setNotification({ type: "success", message: successMsg });
           setIsAddEditModalOpen(false);
           refreshUsers();
         } else {
-          setNotification({ type: "error", message: result.error || "Failed to add employee." });
+          setModalError(result.error || "Failed to add employee.");
         }
       }
     } catch (err) {
-      setNotification({ type: "error", message: "An unexpected error occurred." });
+      setModalError("An unexpected error occurred while saving.");
     } finally {
       setSubmitting(false);
     }
@@ -692,7 +732,7 @@ export default function AdminEmployeesPage() {
                             {/* View Full Profile */}
                             {can("employees_view") && (
                               <button
-                                onClick={() => setViewingProfile(emp)}
+                                onClick={() => openViewProfile(emp)}
                                 title="View Full Profile Details"
                                 className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
                               >
@@ -884,8 +924,22 @@ export default function AdminEmployeesPage() {
                         value={formData.employeeId}
                         onChange={handleInputChange}
                         required
-                        className="w-full text-xs font-mono bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-900 focus:ring-2 focus:ring-indigo-500"
+                        className={`w-full text-xs font-mono bg-white border rounded-xl px-3 py-2 text-slate-900 focus:ring-2 ${
+                          conflictingEmployee
+                            ? "border-rose-500 ring-2 ring-rose-500/20 focus:ring-rose-500"
+                            : "border-slate-200 focus:ring-indigo-500"
+                        }`}
                       />
+                      {conflictingEmployee ? (
+                        <p className="text-[11px] font-bold text-rose-600 mt-1 flex items-center gap-1">
+                          <AlertCircle className="w-3 h-3 shrink-0" />
+                          <span>Already taken by {conflictingEmployee.name}</span>
+                        </p>
+                      ) : normalizedTypedEmpId ? (
+                        <p className="text-[10px] font-semibold text-emerald-700 mt-1">
+                          Unique Employee ID available
+                        </p>
+                      ) : null}
                     </div>
 
                     <div>
@@ -1322,6 +1376,13 @@ export default function AdminEmployeesPage() {
                   </div>
                 </div>
 
+                {modalError && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>{modalError}</span>
+                  </div>
+                )}
+
                 <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3 sticky bottom-0 bg-white py-3">
                   <button
                     type="button"
@@ -1332,8 +1393,8 @@ export default function AdminEmployeesPage() {
                   </button>
                   <button
                     type="submit"
-                    disabled={submitting}
-                    className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-xl shadow-xs shadow-indigo-300 transition cursor-pointer disabled:opacity-60"
+                    disabled={submitting || Boolean(conflictingEmployee)}
+                    className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-xl shadow-xs shadow-indigo-300 transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     {submitting ? "Saving..." : editingEmployee ? "Update Employee" : "Create Employee"}
                   </button>
@@ -1445,7 +1506,7 @@ export default function AdminEmployeesPage() {
                   <div className="font-bold text-slate-900 border-b border-slate-100 pb-1.5 flex items-center gap-1.5">
                     <Users className="w-3.5 h-3.5 text-indigo-600" /> Personal Details
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-1">
                     <div>
                       <span className="text-[10px] text-slate-400 uppercase">DOB</span>
                       <div className="font-medium text-slate-700">{viewingProfile.dob ? new Date(viewingProfile.dob).toLocaleDateString() : "—"}</div>
@@ -1461,6 +1522,14 @@ export default function AdminEmployeesPage() {
                     <div>
                       <span className="text-[10px] text-slate-400 uppercase">Blood Group</span>
                       <div className="font-bold text-rose-600">{viewingProfile.bloodGroup || "—"}</div>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 uppercase">Phone / Contact</span>
+                      <div className="font-medium text-slate-700">{viewingProfile.phone || "—"}</div>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 uppercase">Emergency Contact</span>
+                      <div className="font-medium text-slate-700">{viewingProfile.emergencyContact || "—"}</div>
                     </div>
                   </div>
                 </div>

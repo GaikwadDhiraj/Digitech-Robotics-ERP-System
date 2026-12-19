@@ -205,10 +205,12 @@ model AttendanceRecord {
   exitTime      String?
   hoursWorked   Float    @default(0)
   totalPunches  Int      @default(1)
-  status        String   @default("PRESENT") // PRESENT, HALF_DAY, ACTIVE
-  source        String   @default("ESSL_BIOMETRIC")
-  punchLocation String?
-  createdAt     DateTime @default(now())
+  status               String   @default("PRESENT") // PRESENT, HALF_DAY, ACTIVE
+  source               String   @default("ESSL_BIOMETRIC")
+  punchLocation        String?
+  halfDayLeaveDeducted Boolean  @default(false)
+  halfDayLeaveType     String?
+  createdAt            DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
   @@unique([userId, date])

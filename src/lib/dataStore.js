@@ -11,6 +11,11 @@ import {
   ALL_LOCATIONS_VALUE,
   normalizeLocationName,
 } from "./permissions.js";
+import { resolveAttendanceDisplay } from "./attendanceUtils.js";
+import {
+  sendNewEmployeeWelcomeEmail,
+  sendLeaveApplicationAdminEmail,
+} from "./mailer.js";
 
 // Default leave policies for the year (1 Jan - 31 Dec)
 const defaultLeavePolicies = [
@@ -379,18 +384,43 @@ export const dataStore = {
     };
 
     if (await isPrismaAvailable()) {
-      try {
-        const created = await prisma.user.create({
-          data: {
-            ...newEmp,
-            joinDate: new Date(newEmp.joinDate),
-            dob: newEmp.dob ? new Date(newEmp.dob) : null,
-          },
-        });
-        return created;
-      } catch (err) {
-        console.warn("Prisma fallback:", err.message);
+      const cleanEmpId = String(newEmp.employeeId || "").trim();
+      const cleanEmail = String(newEmp.email || "").trim();
+
+      const [existingById, existingByEmail] = await Promise.all([
+        prisma.user.findFirst({
+          where: { employeeId: { equals: cleanEmpId, mode: "insensitive" } },
+          select: { id: true, name: true, employeeId: true },
+        }),
+        prisma.user.findFirst({
+          where: { email: { equals: cleanEmail, mode: "insensitive" } },
+          select: { id: true, name: true, email: true },
+        }),
+      ]);
+
+      if (existingById) {
+        throw new Error(`Employee ID "${cleanEmpId}" is already taken by ${existingById.name}. Please choose a unique Employee ID.`);
       }
+      if (existingByEmail) {
+        throw new Error(`Official email "${cleanEmail}" is already registered under ${existingByEmail.name}.`);
+      }
+
+      const { id: _unusedId, createdAt: _c, updatedAt: _u, ...createFields } = newEmp;
+      const created = await prisma.user.create({
+        data: {
+          ...createFields,
+          employeeId: cleanEmpId,
+          email: cleanEmail,
+          joinDate: new Date(newEmp.joinDate),
+          dob: newEmp.dob ? new Date(newEmp.dob) : null,
+        },
+      });
+
+      await sendNewEmployeeWelcomeEmail(created).catch((e) =>
+        console.warn("Welcome email warning:", e?.message)
+      );
+
+      return created;
     }
 
     globalMemory.__ERP_EMPLOYEES__.unshift(newEmp);
@@ -410,11 +440,60 @@ export const dataStore = {
       });
     });
 
+    await sendNewEmployeeWelcomeEmail(newEmp).catch(() => {});
+
     return newEmp;
   },
 
   async updateEmployee(id, data, options = {}) {
-    let updatePayload = { ...data };
+    const ALLOWED_USER_FIELDS = new Set([
+      "name",
+      "email",
+      "personalEmail",
+      "phone",
+      "location",
+      "department",
+      "designation",
+      "role",
+      "status",
+      "salary",
+      "joinDate",
+      "dob",
+      "gender",
+      "maritalStatus",
+      "bloodGroup",
+      "aadharNumber",
+      "panNumber",
+      "residentialAddress",
+      "communicationAddress",
+      "bankAccountName",
+      "bankAccountNumber",
+      "bankIfscCode",
+      "bankName",
+      "bankDetailsLocked",
+      "bankEditRequested",
+      "resumeUrl",
+      "resumeName",
+      "aadharDocUrl",
+      "aadharDocName",
+      "panDocUrl",
+      "panDocName",
+      "bankDocUrl",
+      "bankDocName",
+      "emergencyContact",
+      "avatarUrl",
+      "bio",
+      "biometricId",
+      "employeeId",
+      "customPermissions",
+    ]);
+
+    const updatePayload = {};
+    for (const [k, v] of Object.entries(data || {})) {
+      if (ALLOWED_USER_FIELDS.has(k)) {
+        updatePayload[k] = v;
+      }
+    }
 
     // Employee self-service restrictions
     if (options.isEmployeeSelfEdit) {
@@ -428,6 +507,7 @@ export const dataStore = {
       delete updatePayload.employeeId;
       delete updatePayload.biometricId;
       delete updatePayload.customPermissions;
+      delete updatePayload.status;
 
       const existing = await this.getEmployeeById(id);
       if (existing?.bankDetailsLocked) {
@@ -455,20 +535,51 @@ export const dataStore = {
       }
     }
 
-    if (await isPrismaAvailable()) {
-      try {
-        return await prisma.user.update({
-          where: { id },
-          data: {
-            ...updatePayload,
-            salary: updatePayload.salary !== undefined ? parseFloat(updatePayload.salary) : undefined,
-            joinDate: updatePayload.joinDate ? new Date(updatePayload.joinDate) : undefined,
-            dob: updatePayload.dob ? new Date(updatePayload.dob) : undefined,
-          },
-        });
-      } catch (err) {
-        console.warn("Prisma fallback:", err.message);
+    // Normalize numeric & date fields cleanly for Prisma
+    if (updatePayload.salary !== undefined) {
+      const parsedSalary = parseFloat(updatePayload.salary);
+      updatePayload.salary = Number.isFinite(parsedSalary) ? parsedSalary : 0;
+    }
+    if (updatePayload.joinDate !== undefined) {
+      if (updatePayload.joinDate) {
+        const d = new Date(updatePayload.joinDate);
+        if (!isNaN(d.getTime())) updatePayload.joinDate = d;
+        else delete updatePayload.joinDate;
+      } else {
+        delete updatePayload.joinDate;
       }
+    }
+    if (updatePayload.dob !== undefined) {
+      if (updatePayload.dob) {
+        const d = new Date(updatePayload.dob);
+        if (!isNaN(d.getTime())) updatePayload.dob = d;
+        else updatePayload.dob = null;
+      } else {
+        updatePayload.dob = null;
+      }
+    }
+
+    if (await isPrismaAvailable()) {
+      if (updatePayload.employeeId) {
+        const cleanEmpId = String(updatePayload.employeeId).trim();
+        const dup = await prisma.user.findFirst({
+          where: {
+            employeeId: { equals: cleanEmpId, mode: "insensitive" },
+            NOT: { id },
+          },
+          select: { id: true, name: true },
+        });
+        if (dup) {
+          throw new Error(`Employee ID "${cleanEmpId}" is already taken by ${dup.name}.`);
+        }
+        updatePayload.employeeId = cleanEmpId;
+      }
+
+      return await prisma.user.update({
+        where: { id },
+        data: updatePayload,
+        include: { leaves: true, leaveBalances: true },
+      });
     }
 
     const index = globalMemory.__ERP_EMPLOYEES__.findIndex((e) => e.id === id);
@@ -939,6 +1050,147 @@ export const dataStore = {
     return true;
   },
 
+  async reconcileHalfDayAttendanceDeductions(userId, year = 2026) {
+    if (!(await isPrismaAvailable()) || !userId) return;
+    try {
+      const startOfYear = new Date(Date.UTC(year, 0, 1, 0, 0, 0));
+      const endOfYear = new Date(Date.UTC(year, 11, 31, 23, 59, 59));
+
+      const attRows = await prisma.attendanceRecord.findMany({
+        where: { userId, date: { gte: startOfYear, lte: endOfYear } },
+        orderBy: { date: "asc" },
+      });
+
+      const needsCheck = attRows.some(
+        (a) => a.status === "HALF_DAY" || !a.exitTime || a.halfDayLeaveDeducted
+      );
+      if (!needsCheck) return;
+
+      const [holidays, calendarSetting, approvedLeaves, balances] = await Promise.all([
+        this.getHolidays(year),
+        this.getCalendarSetting(),
+        prisma.leaveRequest.findMany({
+          where: { userId, status: "APPROVED" },
+        }),
+        prisma.leaveBalance.findMany({
+          where: { userId, year },
+          orderBy: { leaveType: "asc" },
+        }),
+      ]);
+
+      if (!balances || balances.length === 0) return;
+
+      const offRule = calendarSetting?.weeklyOffDay || "SUNDAY";
+      const holidayMap = new Map(holidays.map((h) => [h.date, h]));
+
+      const isNonDeductiblePolicy = (name) =>
+        name === "On Duty Leave" ||
+        name === "In Duty Leave" ||
+        name === "Compensatory Off" ||
+        name === "Comp Off";
+
+      const priorityOrder = [
+        "Casual Leave",
+        "Annual Leave",
+        "Earned Leave",
+        "Privilege Leave",
+        "Paid Leave",
+      ];
+
+      const pickBalanceForHalfDay = () => {
+        const finite = balances.filter((b) => !isNonDeductiblePolicy(b.leaveType));
+        if (finite.length === 0) return null;
+        for (const pref of priorityOrder) {
+          const hit = finite.find((b) => b.leaveType === pref && b.remainingDays >= 0.5);
+          if (hit) return hit;
+        }
+        const anyAvailable = finite.find((b) => b.remainingDays >= 0.5);
+        if (anyAvailable) return anyAvailable;
+        return finite.find((b) => b.leaveType === "Casual Leave") || finite[0];
+      };
+
+      const now = new Date();
+      for (const att of attRows) {
+        const dateStr = att.date.toISOString().split("T")[0];
+        const dayOfWeek = att.date.getUTCDay();
+        const dayNum = att.date.getUTCDate();
+
+        let isWeeklyOff = false;
+        if (offRule === "SATURDAY_SUNDAY") {
+          isWeeklyOff = dayOfWeek === 0 || dayOfWeek === 6;
+        } else if (offRule === "SUNDAY_ALT_SATURDAY") {
+          const satOcc = Math.ceil(dayNum / 7);
+          isWeeklyOff = dayOfWeek === 0 || (dayOfWeek === 6 && (satOcc === 2 || satOcc === 4));
+        } else {
+          isWeeklyOff = dayOfWeek === 0;
+        }
+
+        const holiday = holidayMap.get(dateStr);
+        const isWorkingDayOverride = Boolean(holiday && holiday.isWorkingDay);
+        const activeHoliday = Boolean(holiday && !isWorkingDayOverride);
+        const activeOff = Boolean(isWeeklyOff && !isWorkingDayOverride);
+
+        const hasApprovedLeave = approvedLeaves.some((l) => {
+          const s = l.startDate.toISOString().split("T")[0];
+          const e = l.endDate.toISOString().split("T")[0];
+          return dateStr >= s && dateStr <= e;
+        });
+
+        const resolved = resolveAttendanceDisplay(att, dateStr, now);
+        const isHalfDayDueToTime =
+          !activeOff &&
+          !activeHoliday &&
+          !hasApprovedLeave &&
+          resolved?.effectiveStatus === "HALF_DAY";
+
+        if (isHalfDayDueToTime && !att.halfDayLeaveDeducted) {
+          const targetBal = pickBalanceForHalfDay();
+          if (targetBal) {
+            const newUsed = parseFloat((targetBal.usedDays + 0.5).toFixed(2));
+            const newRemaining = parseFloat(Math.max(0, targetBal.remainingDays - 0.5).toFixed(2));
+            targetBal.usedDays = newUsed;
+            targetBal.remainingDays = newRemaining;
+
+            await Promise.all([
+              prisma.leaveBalance.update({
+                where: { id: targetBal.id },
+                data: { usedDays: newUsed, remainingDays: newRemaining },
+              }),
+              prisma.attendanceRecord.update({
+                where: { id: att.id },
+                data: {
+                  halfDayLeaveDeducted: true,
+                  halfDayLeaveType: targetBal.leaveType,
+                },
+              }),
+            ]);
+          }
+        } else if (!isHalfDayDueToTime && att.halfDayLeaveDeducted && att.halfDayLeaveType) {
+          const targetBal = balances.find((b) => b.leaveType === att.halfDayLeaveType);
+          if (targetBal) {
+            const newUsed = parseFloat(Math.max(0, targetBal.usedDays - 0.5).toFixed(2));
+            const newRemaining = parseFloat(
+              Math.min(targetBal.allocatedDays, targetBal.remainingDays + 0.5).toFixed(2)
+            );
+            targetBal.usedDays = newUsed;
+            targetBal.remainingDays = newRemaining;
+
+            await prisma.leaveBalance.update({
+              where: { id: targetBal.id },
+              data: { usedDays: newUsed, remainingDays: newRemaining },
+            });
+          }
+          await prisma.attendanceRecord.update({
+            where: { id: att.id },
+            data: { halfDayLeaveDeducted: false, halfDayLeaveType: null },
+          });
+        }
+      }
+    } catch (err) {
+      console.warn("reconcileHalfDayAttendanceDeductions error:", err.message);
+    }
+  },
+
   async getEmployeeBalances(userId, year = 2026) {
     if (await isPrismaAvailable()) {
       try {
@@ -963,17 +1215,20 @@ export const dataStore = {
             remainingDays: p.defaultDaysPerYear,
           }));
 
-        let dbBalances = existingBalances;
         if (missingRows.length > 0) {
           await prisma.leaveBalance.createMany({
             data: missingRows,
             skipDuplicates: true,
           }).catch(() => {});
-          dbBalances = await prisma.leaveBalance.findMany({
-            where: { userId, year },
-            orderBy: { leaveType: "asc" },
-          });
         }
+
+        // Reconcile any un-deducted or reversed half-day biometric attendance records
+        await this.reconcileHalfDayAttendanceDeductions(userId, year);
+
+        const dbBalances = await prisma.leaveBalance.findMany({
+          where: { userId, year },
+          orderBy: { leaveType: "asc" },
+        });
 
         if (dbBalances && dbBalances.length > 0) {
           return dbBalances.map((bal) => {
@@ -1152,6 +1407,16 @@ export const dataStore = {
           type: "LEAVE_SUBMITTED",
           link: "/admin/leaves",
         }).catch(() => {});
+
+        const adminUsers = await prisma.user.findMany({
+          where: { role: "ADMIN", status: "ACTIVE" },
+          select: { email: true },
+        }).catch(() => []);
+        await sendLeaveApplicationAdminEmail({
+          leave: created,
+          employee: created.user,
+          adminEmails: adminUsers.map((a) => a.email),
+        }).catch((e) => console.warn("Leave email warning:", e?.message));
 
         return {
           ...created,
@@ -2406,6 +2671,19 @@ export const dataStore = {
         status: attStatus,
         isSundayDuty: isSunday,
       });
+    }
+
+    // Reconcile half-day leave deductions for synchronized users
+    if (dbAvailable && results.length > 0) {
+      const seenUserYears = new Set();
+      for (const key of Object.values(grouped)) {
+        const y = key.date.getUTCFullYear();
+        const k = `${key.user.id}_${y}`;
+        if (!seenUserYears.has(k)) {
+          seenUserYears.add(k);
+          await this.reconcileHalfDayAttendanceDeductions(key.user.id, y);
+        }
+      }
     }
 
     return {

@@ -228,15 +228,24 @@ export default function EmployeeProfilePage() {
       });
 
       const result = await res.json();
-      if (result.success) {
+      if (res.ok && result.success && result.data) {
         updateUserProfile(result.data);
-        setSuccessMessage("Employee profile details and attached documents saved successfully!");
-        setTimeout(() => setSuccessMessage(""), 5000);
+        setSuccessMessage("Saved! Your profile details and attached documents are now saved to the database.");
+        if (typeof window !== "undefined") {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+        setTimeout(() => setSuccessMessage(""), 6000);
       } else {
-        setErrorMessage(result.error || "Failed to update profile.");
+        setErrorMessage(result.error || "Failed to update profile. Please try again.");
+        if (typeof window !== "undefined") {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
       }
     } catch (err) {
       setErrorMessage("An unexpected error occurred while saving profile.");
+      if (typeof window !== "undefined") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
     } finally {
       setIsSaving(false);
     }
@@ -1187,19 +1196,34 @@ export default function EmployeeProfilePage() {
           )}
 
           {/* Save Action Floating / Bottom Bar */}
-          <div className="flex items-center justify-between pt-4 border-t border-slate-200">
-            <span className="text-xs text-slate-500 font-medium">
-              Ensure contact details and KYC documents are accurate.
-            </span>
+          <div className="space-y-3 pt-4 border-t border-slate-200">
+            {successMessage && (
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{successMessage}</span>
+              </div>
+            )}
+            {errorMessage && (
+              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>{errorMessage}</span>
+              </div>
+            )}
 
-            <button
-              type="submit"
-              disabled={isSaving}
-              className="flex items-center gap-2 px-7 py-3 bg-linear-to-r from-rose-800 to-rose-900 hover:from-rose-700 hover:to-rose-800 text-white font-bold text-sm rounded-xl shadow-md shadow-rose-950/20 transition-all disabled:opacity-60 cursor-pointer"
-            >
-              <Save className="w-4 h-4" />
-              <span>{isSaving ? "Saving Profile..." : "Save Profile Changes"}</span>
-            </button>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <span className="text-xs text-slate-500 font-medium">
+                Ensure contact details and KYC documents are accurate before saving.
+              </span>
+
+              <button
+                type="submit"
+                disabled={isSaving}
+                className="flex items-center justify-center gap-2 px-7 py-3 bg-linear-to-r from-rose-800 to-rose-900 hover:from-rose-700 hover:to-rose-800 text-white font-bold text-sm rounded-xl shadow-md shadow-rose-950/20 transition-all disabled:opacity-60 cursor-pointer"
+              >
+                <Save className="w-4 h-4" />
+                <span>{isSaving ? "Saving Profile..." : "Save Profile Changes"}</span>
+              </button>
+            </div>
           </div>
         </form>
       </div>

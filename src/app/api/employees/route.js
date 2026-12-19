@@ -6,9 +6,13 @@ export async function GET() {
     const employees = await dataStore.getEmployees();
     return NextResponse.json({ success: true, data: employees });
   } catch (error) {
+    const status =
+      error.message?.includes("already taken") || error.message?.includes("already registered")
+        ? 400
+        : 500;
     return NextResponse.json(
       { success: false, error: error.message },
-      { status: 500 }
+      { status }
     );
   }
 }
@@ -25,9 +29,13 @@ export async function POST(request) {
     const newEmployee = await dataStore.createEmployee(body);
     return NextResponse.json({ success: true, data: newEmployee }, { status: 201 });
   } catch (error) {
+    const status =
+      error.message?.includes("already taken") || error.message?.includes("already registered")
+        ? 400
+        : 500;
     return NextResponse.json(
       { success: false, error: error.message },
-      { status: 500 }
+      { status }
     );
   }
 }

@@ -25,7 +25,11 @@ export async function GET(request, { params }) {
     }
     return NextResponse.json({ success: true, data: employee });
   } catch (error) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    const status =
+      error.message?.includes("already taken") || error.message?.includes("already registered")
+        ? 400
+        : 500;
+    return NextResponse.json({ success: false, error: error.message }, { status });
   }
 }
 
@@ -56,7 +60,11 @@ export async function PUT(request, { params }) {
     }
     return NextResponse.json({ success: true, data: updated });
   } catch (error) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    const status =
+      error.message?.includes("already taken") || error.message?.includes("already registered")
+        ? 400
+        : 500;
+    return NextResponse.json({ success: false, error: error.message }, { status });
   }
 }
 
@@ -66,6 +74,10 @@ export async function DELETE(request, { params }) {
     await dataStore.deleteEmployee(id);
     return NextResponse.json({ success: true, message: "Employee removed" });
   } catch (error) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    const status =
+      error.message?.includes("already taken") || error.message?.includes("already registered")
+        ? 400
+        : 500;
+    return NextResponse.json({ success: false, error: error.message }, { status });
   }
 }

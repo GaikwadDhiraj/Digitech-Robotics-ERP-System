@@ -1414,7 +1414,7 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                             <div className="flex items-center justify-between font-black text-emerald-900">
                               <span className="flex items-center gap-1">
                                 <CheckCircle className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
-                                {cell.attendance.effectiveStatus === "HALF_DAY" ? "Half Day" : "Present"}
+                                {cell.attendance.effectiveStatus === "HALF_DAY" ? "Half Day (-0.5 Leave)" : "Present"}
                               </span>
                               <span
                                 title={
