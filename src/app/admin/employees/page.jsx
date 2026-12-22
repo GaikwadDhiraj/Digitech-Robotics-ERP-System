@@ -8,7 +8,8 @@ import AttendanceCsvExportModal from "@/components/AttendanceCsvExportModal";
 import UserPermissionsModal from "@/components/UserPermissionsModal";
 import DocumentViewerModal from "@/components/DocumentViewerModal";
 import {
-  ADMIN_EMAIL,
+  isSuperAdminRole,
+  isAdminRole,
   DEFAULT_LOCATION_NAME,
   normalizeLocationName,
   isAllLocationsValue,
@@ -55,7 +56,7 @@ import {
 } from "lucide-react";
 
 export default function AdminEmployeesPage() {
-  const { employees, refreshUsers, refreshDepartments, isRealAdmin, can, canAccessEmployee } = useAuth();
+  const { employees, refreshUsers, refreshDepartments, isSuperAdmin, isRealAdmin, can, canAccessEmployee } = useAuth();
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [permissionsUser, setPermissionsUser] = useState(null);
   const [employeeList, setEmployeeList] = useState([]);
@@ -375,8 +376,8 @@ export default function AdminEmployeesPage() {
         });
         const result = await res.json();
         if (result.success) {
-          const successMsg = formData.role === "ADMIN"
-            ? `Administrator ${formData.name} added successfully with Admin access!`
+          const successMsg = isAdminRole(formData.role)
+            ? `${isSuperAdminRole(formData.role) ? "Super Administrator" : "Administrator"} ${formData.name} added successfully with Admin access!`
             : `New employee ${formData.name} added successfully! Login instructions mailed to ${formData.email}.`;
           setNotification({ type: "success", message: successMsg });
           setIsAddEditModalOpen(false);
@@ -665,13 +666,13 @@ export default function AdminEmployeesPage() {
                                 <span className="font-bold text-slate-900 text-sm group-hover:text-indigo-600 transition">
                                   {emp.name}
                                 </span>
-                                {emp.role === "ADMIN" && (
+                                {isAdminRole(emp.role) && (
                                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-850 border border-rose-300 flex items-center gap-1 shadow-2xs">
                                     <ShieldCheck className="w-3 h-3 text-rose-700" />
-                                    {emp.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase() ? "Super Admin" : "Admin"}
+                                    {isSuperAdminRole(emp.role) ? "Super Admin" : "Admin"}
                                   </span>
                                 )}
-                                {emp.email?.toLowerCase() !== ADMIN_EMAIL.toLowerCase() &&
+                                {!isSuperAdminRole(emp.role) &&
                                   countEnabledUserPermissions(emp.customPermissions) > 0 && (
                                     <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1">
                                       <KeyRound className="w-2.5 h-2.5" />
@@ -792,7 +793,7 @@ export default function AdminEmployeesPage() {
                             )}
 
                             {/* Grant Custom Location / Task Access (Super Admin Only) */}
-                            {isRealAdmin && emp.email?.toLowerCase() !== ADMIN_EMAIL.toLowerCase() && (
+                            {isSuperAdmin && !isSuperAdminRole(emp.role) && (
                               <button
                                 onClick={() => setPermissionsUser(emp)}
                                 title="Configure Individual Access & Location Permissions"
@@ -814,10 +815,10 @@ export default function AdminEmployeesPage() {
                             )}
 
                             {/* Delete Employee / Admin (Protect Super Admin) */}
-                            {can("employees_delete") && emp.email?.toLowerCase() !== "dvgaikwad333@gmail.com" && (
+                            {can("employees_delete") && !isSuperAdminRole(emp.role) && (
                               <button
                                 onClick={() => handleDeleteEmployee(emp.id, emp.name)}
-                                title={emp.role === "ADMIN" ? "Delete Admin Account" : "Delete Employee"}
+                                title={isAdminRole(emp.role) ? "Delete Admin Account" : "Delete Employee"}
                                 className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
                               >
                                 <Trash2 className="w-4 h-4" />
@@ -883,10 +884,10 @@ export default function AdminEmployeesPage() {
                         System Role (Admin Access Privilege) <span className="text-rose-500">*</span>
                       </span>
                       <span className="text-[11px] text-slate-500 font-normal">
-                        Select whether this user is an Employee or System Administrator
+                        Assign Employee, Admin, or Super Admin portal access
                       </span>
                     </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className={`grid grid-cols-1 ${isSuperAdmin ? "sm:grid-cols-3" : "sm:grid-cols-2"} gap-3`}>
                       <button
                         type="button"
                         onClick={() => {
@@ -897,19 +898,19 @@ export default function AdminEmployeesPage() {
                           }));
                         }}
                         className={`flex items-center gap-2.5 p-3 rounded-xl border text-left transition cursor-pointer ${
-                          formData.role !== "ADMIN"
+                          !isAdminRole(formData.role)
                             ? "bg-white border-indigo-500 text-indigo-950 shadow-xs ring-2 ring-indigo-500/20"
                             : "bg-white/60 border-slate-200 text-slate-600 hover:bg-white"
                         }`}
                       >
                         <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                          formData.role !== "ADMIN" ? "bg-indigo-100 text-indigo-700 font-bold" : "bg-slate-100 text-slate-400"
+                          !isAdminRole(formData.role) ? "bg-indigo-100 text-indigo-700 font-bold" : "bg-slate-100 text-slate-400"
                         }`}>
                           <User className="w-4 h-4" />
                         </div>
                         <div>
                           <div className="font-bold text-xs">Standard Employee</div>
-                          <div className="text-[10px] text-slate-500">Access Employee Portal, profile, leaves & calendar</div>
+                          <div className="text-[10px] text-slate-500">Employee Portal, profile, leaves &amp; calendar</div>
                         </div>
                       </button>
 
@@ -935,10 +936,39 @@ export default function AdminEmployeesPage() {
                           <ShieldCheck className="w-4 h-4 text-rose-700" />
                         </div>
                         <div>
-                          <div className="font-bold text-xs text-rose-900">System Administrator</div>
-                          <div className="text-[10px] text-rose-700">Full Admin Console, add admins/employees & sanctions</div>
+                          <div className="font-bold text-xs text-rose-900">Administrator</div>
+                          <div className="text-[10px] text-rose-700">Admin Console access &amp; workforce management</div>
                         </div>
                       </button>
+
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormData((prev) => ({
+                              ...prev,
+                              role: "SUPER_ADMIN",
+                              department: "Admin Department",
+                              designation: prev.designation && prev.designation !== "Associate" ? prev.designation : "Super Administrator",
+                            }));
+                          }}
+                          className={`flex items-center gap-2.5 p-3 rounded-xl border text-left transition cursor-pointer ${
+                            isSuperAdminRole(formData.role)
+                              ? "bg-amber-50 border-amber-600 text-amber-950 shadow-xs ring-2 ring-amber-500/20"
+                              : "bg-white/60 border-slate-200 text-slate-600 hover:bg-white"
+                          }`}
+                        >
+                          <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                            isSuperAdminRole(formData.role) ? "bg-amber-100 text-amber-800 font-bold" : "bg-slate-100 text-slate-400"
+                          }`}>
+                            <Shield className="w-4 h-4 text-amber-700" />
+                          </div>
+                          <div>
+                            <div className="font-bold text-xs text-amber-950">Super Admin</div>
+                            <div className="text-[10px] text-amber-800">Unrestricted master access &amp; permission control</div>
+                          </div>
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -995,7 +1025,7 @@ export default function AdminEmployeesPage() {
                         name="designation"
                         value={formData.designation}
                         onChange={handleInputChange}
-                        placeholder={formData.role === "ADMIN" ? "e.g. System Administrator, Director" : "e.g. Lead Full Stack Engineer"}
+                        placeholder={isAdminRole(formData.role) ? "e.g. System Administrator, Director" : "e.g. Lead Full Stack Engineer"}
                         required
                         className="w-full text-xs font-bold bg-white border border-slate-200 rounded-xl px-3 py-2 text-indigo-900 focus:ring-2 focus:ring-indigo-500"
                       />
@@ -1530,7 +1560,11 @@ export default function AdminEmployeesPage() {
                   <div>
                     <span className="text-[10px] text-slate-400 font-bold uppercase">Role & Access</span>
                     <div className="font-bold">
-                      {viewingProfile.role === "ADMIN" ? (
+                      {isSuperAdminRole(viewingProfile.role) ? (
+                        <span className="text-amber-800 flex items-center gap-1 font-bold">
+                          <Shield className="w-3.5 h-3.5 text-amber-700" /> Super Administrator
+                        </span>
+                      ) : viewingProfile.role === "ADMIN" ? (
                         <span className="text-rose-700 flex items-center gap-1 font-bold">
                           <ShieldCheck className="w-3.5 h-3.5 text-rose-700" /> Administrator
                         </span>

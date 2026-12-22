@@ -51,6 +51,7 @@ export default function NotificationBell() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [permission, setPermission] = useState("default");
   const [enablingPush, setEnablingPush] = useState(false);
+  const [dismissedPushBanner, setDismissedPushBanner] = useState(true);
 
   // Sync unread badge onto installed PWA logo / taskbar icon & window title
   const syncAppBadge = useCallback((count) => {
@@ -126,12 +127,39 @@ export default function NotificationBell() {
       const keyData = await keyRes.json();
       if (!keyData?.success || !keyData?.publicKey) return false;
 
+      const appServerKey = urlBase64ToUint8Array(keyData.publicKey);
       let sub = await reg.pushManager.getSubscription();
+
+      // Re-subscribe cleanly if VAPID key changed since this device last subscribed
+      if (sub?.options?.applicationServerKey) {
+        const existingKey = new Uint8Array(sub.options.applicationServerKey);
+        const keyMismatch =
+          existingKey.length !== appServerKey.length ||
+          existingKey.some((byte, idx) => byte !== appServerKey[idx]);
+        if (keyMismatch) {
+          await sub.unsubscribe().catch(() => {});
+          sub = null;
+        }
+      }
+
       if (!sub) {
-        sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(keyData.publicKey),
-        });
+        try {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: appServerKey,
+          });
+        } catch (subErr) {
+          if (subErr?.name === "InvalidStateError") {
+            const stale = await reg.pushManager.getSubscription().catch(() => null);
+            if (stale) await stale.unsubscribe().catch(() => {});
+            sub = await reg.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: appServerKey,
+            });
+          } else {
+            throw subErr;
+          }
+        }
       }
 
       await fetch("/api/notifications/subscribe", {
@@ -197,6 +225,8 @@ export default function NotificationBell() {
   useEffect(() => {
     if (typeof window === "undefined" || !("Notification" in window)) return;
     setPermission(Notification.permission);
+    const dismissed = localStorage.getItem("digitech_push_prompt_dismissed") === "1";
+    setDismissedPushBanner(dismissed);
     if (Notification.permission === "granted" && currentUser?.id) {
       registerPushSubscription(currentUser.id);
     }
@@ -245,6 +275,9 @@ export default function NotificationBell() {
     try {
       const perm = await Notification.requestPermission();
       setPermission(perm);
+      if (perm !== "default") {
+        setDismissedPushBanner(true);
+      }
       if (perm === "granted" && currentUser?.id) {
         await registerPushSubscription(currentUser.id);
         await showDeviceNotification({
@@ -487,6 +520,42 @@ export default function NotificationBell() {
               })
             )}
           </div>
+        </div>
+      )}
+
+      {/* 1-Tap Floating Mobile / Desktop Push Prompt (when permission is not yet decided) */}
+      {permission === "default" && !dismissedPushBanner && (
+        <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:max-w-sm z-40 bg-slate-950 text-white rounded-2xl border border-rose-500/30 shadow-2xl p-3.5 flex items-center gap-3 animate-in fade-in slide-in-from-bottom-4">
+          <div className="w-9 h-9 rounded-xl bg-rose-700/30 border border-rose-500/40 text-rose-300 flex items-center justify-center shrink-0">
+            <BellRing className="w-4 h-4" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="text-xs font-bold">Enable App Notifications</div>
+            <p className="text-[11px] text-slate-300 leading-snug">
+              Get Leave, Comp Off &amp; Holiday alerts directly on your phone.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleEnableDeviceAlerts}
+            disabled={enablingPush}
+            className="px-3 py-1.5 rounded-xl bg-rose-700 hover:bg-rose-600 text-white text-[11px] font-bold shrink-0 transition cursor-pointer disabled:opacity-60"
+          >
+            {enablingPush ? "..." : "Allow"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDismissedPushBanner(true);
+              if (typeof window !== "undefined") {
+                localStorage.setItem("digitech_push_prompt_dismissed", "1");
+              }
+            }}
+            aria-label="Dismiss notification prompt"
+            className="p-1 text-slate-400 hover:text-white transition cursor-pointer shrink-0"
+          >
+            <XCircle className="w-4 h-4" />
+          </button>
         </div>
       )}
     </div>

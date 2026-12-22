@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useMemo } from "react";
 import { useUser } from "@clerk/nextjs";
-import { ADMIN_EMAIL, computeUserPermissions } from "@/lib/permissions";
+import { isAdminRole, computeUserPermissions } from "@/lib/permissions";
 
 const AuthContext = createContext();
 
@@ -107,14 +107,14 @@ export function AuthProvider({ children }) {
               const resolvedPerms = computeUserPermissions(resData.user, loadedDepts);
 
               const savedRole = localStorage.getItem("digitech_erp_role");
-              const isFullAdmin = resolvedPerms.isFullAdmin;
+              const isDbAdmin = isAdminRole(resData.user.role);
               const hasDelegated = resolvedPerms.hasAnyDelegatedAccess;
 
-              let initialRole = resData.user.role || (isFullAdmin ? "ADMIN" : "EMPLOYEE");
-              if (hasDelegated && !isFullAdmin) {
-                initialRole = savedRole === "ADMIN" ? "ADMIN" : "EMPLOYEE";
-              } else if (isFullAdmin) {
+              let initialRole = isDbAdmin ? "ADMIN" : "EMPLOYEE";
+              if (isDbAdmin) {
                 initialRole = savedRole === "EMPLOYEE" ? "EMPLOYEE" : "ADMIN";
+              } else if (hasDelegated) {
+                initialRole = savedRole === "ADMIN" ? "ADMIN" : "EMPLOYEE";
               } else {
                 initialRole = "EMPLOYEE";
               }
@@ -149,7 +149,8 @@ export function AuthProvider({ children }) {
     [currentUser, departments]
   );
 
-  const isRealAdmin = permissions.isFullAdmin;
+  const isSuperAdmin = permissions.isSuperAdmin;
+  const isRealAdmin = isSuperAdmin || permissions.isAdminAccessRole;
   const hasManagerAccess = !isRealAdmin && permissions.hasAnyDelegatedAccess;
   const hasAdminAccess = isRealAdmin || hasManagerAccess;
 
@@ -164,8 +165,8 @@ export function AuthProvider({ children }) {
   };
 
   const switchEmployeeUser = (employeeId) => {
-    // Admin can preview specific employees
-    if (currentUser?.role === "ADMIN") {
+    // Admin / Super Admin can preview specific employees
+    if (isAdminRole(currentUser?.role)) {
       const selected = employees.find((e) => e.id === employeeId);
       if (selected) {
         setCurrentUser(selected);
@@ -193,6 +194,7 @@ export function AuthProvider({ children }) {
         refreshLocations,
         role,
         isAdmin: hasAdminAccess && role === "ADMIN",
+        isSuperAdmin,
         isRealAdmin,
         hasManagerAccess,
         hasAdminAccess,

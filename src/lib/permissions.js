@@ -1,6 +1,14 @@
-export const ADMIN_EMAIL = "dvgaikwad333@gmail.com";
 export const DEFAULT_LOCATION_NAME = "SB Road Office";
 export const ALL_LOCATIONS_VALUE = "All Locations";
+
+export function isSuperAdminRole(role) {
+  return String(role || "").toUpperCase() === "SUPER_ADMIN";
+}
+
+export function isAdminRole(role) {
+  const r = String(role || "").toUpperCase();
+  return r === "SUPER_ADMIN" || r === "ADMIN";
+}
 
 export function isAllLocationsValue(loc) {
   return String(loc || "").trim().toLowerCase() === ALL_LOCATIONS_VALUE.toLowerCase();
@@ -235,21 +243,24 @@ export function countEnabledUserPermissions(raw) {
 }
 
 /**
- * Resolves effective RBAC permissions for a user.
- * Strictly ONLY the Main Super Admin (dvgaikwad333@gmail.com) gets automatic full access.
- * Sub-Admins (role === "ADMIN") and Department Managers get ONLY what the Super Admin grants
- * via per-user customPermissions and/or department permissions.
+ * Resolves effective RBAC permissions solely from database Role & granted permissions:
+ * - role === "SUPER_ADMIN": Full unrestricted Super Admin access across everything.
+ * - role === "ADMIN": Full operational Admin Console access automatically at login
+ *   (or scoped if Super Admin explicitly enabled customPermissions for that Admin).
+ * - role === "EMPLOYEE": Standard Employee Portal; gets Manager View only if granted
+ *   per-user customPermissions or department permissions.
  */
 export function computeUserPermissions(user, departments = []) {
-  const isFullAdmin =
-    Boolean(user) &&
-    user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+  const isSuperAdmin = isSuperAdminRole(user?.role);
+  const isDbAdmin = isAdminRole(user?.role);
 
-  if (isFullAdmin) {
+  if (isSuperAdmin) {
     const allTasks = {};
     for (const key of ALL_PERMISSION_KEYS) allTasks[key] = true;
     return {
+      isSuperAdmin: true,
       isFullAdmin: true,
+      isAdminAccessRole: true,
       hasAnyDelegatedAccess: true,
       allowedDepartments: [],
       allowedLocations: [],
@@ -271,6 +282,7 @@ export function computeUserPermissions(user, departments = []) {
   const accessRules = [];
   let allDepartmentsAccess = false;
   let allLocationsAccess = false;
+  let hasExplicitCustomRestriction = false;
 
   if (user) {
     const userDeptLower = (user.department || "").trim().toLowerCase();
@@ -281,6 +293,7 @@ export function computeUserPermissions(user, departments = []) {
     // 1. Apply individual custom permissions assigned by Super Admin to this specific Admin/Manager
     const customCfg = normalizeUserPermissions(user.customPermissions);
     if (customCfg.enabled) {
+      hasExplicitCustomRestriction = true;
       const enabledKeys = ALL_PERMISSION_KEYS.filter((k) => customCfg.tasks[k]);
       if (enabledKeys.length > 0) {
         for (const k of enabledKeys) effectiveTasks[k] = true;
@@ -384,7 +397,29 @@ export function computeUserPermissions(user, departments = []) {
     }
   }
 
-  const hasAnyDelegatedAccess = ALL_PERMISSION_KEYS.some((k) => effectiveTasks[k]);
+  // If user has role === "ADMIN" without explicit Super-Admin custom restrictions, grant full operational Admin access
+  if (user?.role === "ADMIN" && !hasExplicitCustomRestriction && accessRules.length === 0) {
+    const allTasks = {};
+    for (const key of ALL_PERMISSION_KEYS) allTasks[key] = true;
+    return {
+      isSuperAdmin: false,
+      isFullAdmin: true,
+      isAdminAccessRole: true,
+      hasAnyDelegatedAccess: true,
+      allowedDepartments: [],
+      allowedLocations: [],
+      allDepartmentsAccess: true,
+      allLocationsAccess: true,
+      scope: "ALL_DEPARTMENTS",
+      locationScope: "ALL_LOCATIONS",
+      tasks: allTasks,
+      can: () => true,
+      canAccessRoute: () => true,
+      canAccessEmployee: () => true,
+    };
+  }
+
+  const hasAnyDelegatedAccess = ALL_PERMISSION_KEYS.some((k) => effectiveTasks[k]) || isDbAdmin;
   const allowedDepartments = Array.from(allowedDeptSet);
   const allowedLocations = Array.from(allowedLocSet);
 
@@ -431,7 +466,9 @@ export function computeUserPermissions(user, departments = []) {
   };
 
   return {
+    isSuperAdmin: false,
     isFullAdmin: false,
+    isAdminAccessRole: isDbAdmin,
     hasAnyDelegatedAccess,
     allowedDepartments,
     allowedLocations,

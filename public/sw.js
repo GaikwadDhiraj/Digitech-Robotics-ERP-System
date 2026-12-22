@@ -1,5 +1,5 @@
 // Digitech ERP System - Service Worker
-const CACHE_NAME = 'digitech-erp-cache-v2';
+const CACHE_NAME = 'digitech-erp-cache-v3';
 const PRECACHE_ASSETS = [
   '/',
   '/favicon.ico',
@@ -120,6 +120,9 @@ self.addEventListener('push', (event) => {
     badge: '/icon-192.png',
     tag: payload.tag || 'digitech-erp-notif',
     renotify: true,
+    silent: false,
+    requireInteraction: false,
+    timestamp: Date.now(),
     vibrate: [200, 100, 200],
     data: {
       url: payload.link || '/',
@@ -137,17 +140,20 @@ self.addEventListener('push', (event) => {
 // Focus/open the ERP app and navigate directly when a notification is tapped
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+  const targetPath = (event.notification.data && event.notification.data.url) || '/';
+  const targetUrl = new URL(targetPath, self.location.origin).href;
 
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clientList) => {
       for (const client of clientList) {
-        if ('focus' in client) {
-          client.focus();
-          if ('navigate' in client) {
-            return client.navigate(targetUrl);
-          }
-          return client;
+        if (client.url && client.url.startsWith(self.location.origin)) {
+          try {
+            await client.focus();
+            if ('navigate' in client) {
+              await client.navigate(targetUrl);
+            }
+            return client;
+          } catch (e) {}
         }
       }
       if (self.clients.openWindow) {

@@ -8,11 +8,11 @@ import { ShieldAlert, LogOut, ArrowRight, Home } from "lucide-react";
 
 export default function AccessDenied({ message }) {
   const { user } = useUser();
-  const { isAuthorized, isRealAdmin } = useAuth();
+  const { isAuthorized, isRealAdmin, hasAdminAccess } = useAuth();
   const email = user?.primaryEmailAddress?.emailAddress || "your account";
 
-  // Check if user is an authorized employee trying to access admin
-  const isEmployeeBlockedFromAdmin = isAuthorized && !isRealAdmin;
+  // Check if user is an authorized employee trying to access restricted admin pages
+  const isEmployeeBlockedFromAdmin = isAuthorized && !isRealAdmin && !hasAdminAccess;
 
   return (
     <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">

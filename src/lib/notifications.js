@@ -1,7 +1,7 @@
 import * as webpushPkg from "web-push";
 import { prisma } from "./prisma.js";
 import { sendNotificationEmail } from "./mailer.js";
-import { ADMIN_EMAIL } from "./permissions.js";
+import { isAdminRole } from "./permissions.js";
 
 const webpush = webpushPkg.default?.setVapidDetails ? webpushPkg.default : webpushPkg;
 
@@ -46,11 +46,19 @@ export function getIstDateStrings() {
   return { todayStr, tomorrowStr, tomorrowDateObj: tomorrow };
 }
 
+function getVapidContactEmail() {
+  const smtpUser = String(process.env.SMTP_USER || "").trim();
+  if (smtpUser && smtpUser.includes("@") && !smtpUser.toLowerCase().includes("your-")) {
+    return `mailto:${smtpUser}`;
+  }
+  return "mailto:notifications@digitechrobotics.com";
+}
+
 export async function getOrCreateVapidKeys() {
   if (cachedVapidKeys) {
     if (!vapidConfigured) {
       webpush.setVapidDetails(
-        "mailto:admin@digitechrobotics.com",
+        getVapidContactEmail(),
         cachedVapidKeys.publicKey,
         cachedVapidKeys.privateKey
       );
@@ -66,7 +74,7 @@ export async function getOrCreateVapidKeys() {
       privateKey: process.env.VAPID_PRIVATE_KEY,
     };
     webpush.setVapidDetails(
-      "mailto:admin@digitechrobotics.com",
+      getVapidContactEmail(),
       cachedVapidKeys.publicKey,
       cachedVapidKeys.privateKey
     );
@@ -85,7 +93,7 @@ export async function getOrCreateVapidKeys() {
         if (parsed.publicKey && parsed.privateKey) {
           cachedVapidKeys = parsed;
           webpush.setVapidDetails(
-            "mailto:admin@digitechrobotics.com",
+            getVapidContactEmail(),
             cachedVapidKeys.publicKey,
             cachedVapidKeys.privateKey
           );
@@ -102,7 +110,7 @@ export async function getOrCreateVapidKeys() {
       });
       cachedVapidKeys = generated;
       webpush.setVapidDetails(
-        "mailto:admin@digitechrobotics.com",
+        getVapidContactEmail(),
         cachedVapidKeys.publicKey,
         cachedVapidKeys.privateKey
       );
@@ -119,7 +127,7 @@ export async function getOrCreateVapidKeys() {
   }
   cachedVapidKeys = globalMemory.__ERP_VAPID_KEYS__;
   webpush.setVapidDetails(
-    "mailto:admin@digitechrobotics.com",
+    getVapidContactEmail(),
     cachedVapidKeys.publicKey,
     cachedVapidKeys.privateKey
   );
@@ -169,7 +177,13 @@ export async function sendPushToUser(userId, payload) {
               endpoint: sub.endpoint,
               keys: { p256dh: sub.p256dh, auth: sub.auth },
             },
-            fullPayload
+            fullPayload,
+            {
+              TTL: 86400,
+              headers: {
+                Urgency: "high",
+              },
+            }
           );
         } catch (err) {
           // Remove expired/unsubscribed endpoints (404 / 410)
@@ -334,7 +348,7 @@ export async function notifyAdmins({
   if (await isPrismaReady()) {
     try {
       admins = await prisma.user.findMany({
-        where: { role: "ADMIN", status: "ACTIVE" },
+        where: { role: { in: ["ADMIN", "SUPER_ADMIN"] }, status: "ACTIVE" },
         select: { id: true, email: true, name: true },
       });
     } catch (err) {
@@ -342,7 +356,7 @@ export async function notifyAdmins({
     }
   } else {
     admins = (globalMemory.__ERP_EMPLOYEES__ || []).filter(
-      (e) => e.role === "ADMIN" && e.status === "ACTIVE"
+      (e) => isAdminRole(e.role) && e.status === "ACTIVE"
     );
   }
 
@@ -364,14 +378,10 @@ export async function notifyAdmins({
     (r) => r.status === "fulfilled" && r.value && !r.value._deduped
   );
 
-  if (!skipEmail && (hasNewNotification || admins.length === 0)) {
+  if (!skipEmail && hasNewNotification) {
     const recipientSet = new Set(
-      [
-        process.env.ADMIN_NOTIFY_EMAIL || ADMIN_EMAIL,
-        ADMIN_EMAIL,
-        ...admins.map((a) => a.email),
-      ]
-        .map((e) => String(e || "").trim().toLowerCase())
+      admins
+        .map((a) => String(a.email || "").trim().toLowerCase())
         .filter((e) => e.includes("@"))
     );
     const recipients = Array.from(recipientSet);
@@ -439,7 +449,7 @@ export async function ensureTomorrowHolidayNotifications(getHolidaysFn, force = 
             title,
             message,
             type: "HOLIDAY_REMINDER",
-            link: u.role === "ADMIN" ? "/admin/leaves?tab=calendar" : "/employee/calendar",
+            link: isAdminRole(u.role) ? "/admin/leaves?tab=calendar" : "/employee/calendar",
             dedupeKey,
           })
         )

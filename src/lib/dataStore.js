@@ -182,7 +182,7 @@ const initialEmployees = [
     location: DEFAULT_LOCATION_NAME,
     department: "Administration",
     designation: "Administrator / MD",
-    role: "ADMIN",
+    role: "SUPER_ADMIN",
     status: "ACTIVE",
     salary: 1500000,
     joinDate: new Date("2026-01-01").toISOString(),
@@ -1492,7 +1492,7 @@ export const dataStore = {
         const startFmt = new Date(created.startDate).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
         const endFmt = new Date(created.endDate).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
         const adminUsers = await prisma.user.findMany({
-          where: { role: "ADMIN", status: "ACTIVE" },
+          where: { role: { in: ["ADMIN", "SUPER_ADMIN"] }, status: "ACTIVE" },
           select: { email: true },
         }).catch(() => []);
 

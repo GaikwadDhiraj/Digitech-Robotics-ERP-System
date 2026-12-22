@@ -9,7 +9,7 @@ import { usePathname } from "next/navigation";
 import { Loader2 } from "lucide-react";
 
 export default function DashboardShell({ children }) {
-  const { isLoading, isAuthorized, authError, isRealAdmin, canAccessRoute } = useAuth();
+  const { isLoading, isAuthorized, authError, isSuperAdmin, canAccessRoute } = useAuth();
   const pathname = usePathname();
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
@@ -30,7 +30,7 @@ export default function DashboardShell({ children }) {
   }
 
   // If a user without permission tries to access an /admin route directly
-  if (pathname?.startsWith("/admin") && !isRealAdmin && !canAccessRoute(pathname)) {
+  if (pathname?.startsWith("/admin") && !isSuperAdmin && !canAccessRoute(pathname)) {
     return (
       <AccessDenied message="Access Denied: You do not have permission to access this administrative console. Contact your Administrator to grant department permissions if needed." />
     );

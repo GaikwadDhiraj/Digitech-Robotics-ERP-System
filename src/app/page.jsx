@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 
 export default function HomePage() {
-  const { isRealAdmin, currentUser } = useAuth();
+  const { isRealAdmin, hasAdminAccess, currentUser } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   return (
@@ -64,7 +64,7 @@ export default function HomePage() {
                 <UserButton />
               </div>
               <Link
-                href={isRealAdmin ? "/admin" : "/employee"}
+                href={isRealAdmin || hasAdminAccess ? "/admin" : "/employee"}
                 className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-[#7a1228] font-bold text-xs hover:bg-rose-50 transition shadow-md shadow-black/10"
               >
                 <span>Dashboard</span>
@@ -100,7 +100,7 @@ export default function HomePage() {
             <div className="flex items-center justify-between text-xs">
               <span className="text-rose-200">Logged in as {currentUser?.name || "User"}</span>
               <Link
-                href={isRealAdmin ? "/admin" : "/employee"}
+                href={isRealAdmin || hasAdminAccess ? "/admin" : "/employee"}
                 onClick={() => setMobileMenuOpen(false)}
                 className="px-3.5 py-1.5 rounded-full bg-white text-[#7a1228] font-bold text-xs"
               >

@@ -2,8 +2,6 @@ import { NextResponse } from "next/server";
 import { currentUser } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/prisma";
 
-const ADMIN_EMAIL = "dvgaikwad333@gmail.com";
-
 async function withRetry(fn, retries = 3, delayMs = 1500) {
   for (let i = 0; i < retries; i++) {
     try {
@@ -89,53 +87,8 @@ export async function POST(request) {
       })
     );
 
-    const isSuperAdmin = normalizedEmail === ADMIN_EMAIL.toLowerCase();
-
-    // 1. Super Admin (dvgaikwad333@gmail.com)
-    if (isSuperAdmin) {
-      if (!user) {
-        user = await prisma.user.create({
-          data: {
-            employeeId: "DG-26-0001",
-            clerkId,
-            name: "Dhiraj Gaikwad",
-            email: normalizedEmail,
-            personalEmail: normalizedEmail,
-            department: "Admin Department",
-            designation: "Administrator / MD",
-            role: "ADMIN",
-            status: "ACTIVE",
-            avatarUrl,
-            salary: 1500000,
-            joinDate: new Date("2026-01-01"),
-          },
-          include: { leaveBalances: true },
-        });
-      } else {
-        user = await prisma.user.update({
-          where: { id: user.id },
-          data: {
-            role: "ADMIN",
-            department: user.department || "Admin Department",
-            clerkId: clerkId || user.clerkId,
-            avatarUrl: avatarUrl || user.avatarUrl,
-            status: "ACTIVE",
-          },
-          include: { leaveBalances: true },
-        });
-      }
-      await ensureLeaveBalances(user.id);
-
-      return NextResponse.json({
-        success: true,
-        isAuthorized: true,
-        user,
-      });
-    }
-
-    // 2. Existing user in DB (pre-registered by Admin as ADMIN or EMPLOYEE)
+    // 1. Existing user in DB (SUPER_ADMIN, ADMIN, or EMPLOYEE)
     if (user) {
-      // Check if inactive / unauthorized
       if (user.status === "INACTIVE") {
         return NextResponse.json(
           {
@@ -148,7 +101,7 @@ export async function POST(request) {
         );
       }
 
-      // Link clerkId & avatarUrl if not already linked
+      // Link clerkId & avatarUrl if not already linked (never overrides DB role)
       if (clerkId && (!user.clerkId || user.clerkId !== clerkId || (avatarUrl && !user.avatarUrl))) {
         user = await prisma.user.update({
           where: { id: user.id },
@@ -168,9 +121,31 @@ export async function POST(request) {
       });
     }
 
-    // 3. User does NOT exist in DB yet (unauthorized email)
-    // Per requirement: record login attempt in database with INACTIVE status, but do NOT grant access
+    // 2. First-ever database bootstrap (only when User table is completely empty)
     const userCount = await prisma.user.count().catch(() => 0);
+    if (userCount === 0) {
+      const bootstrapped = await prisma.user.create({
+        data: {
+          employeeId: "DG-26-0001",
+          clerkId,
+          name,
+          email: normalizedEmail,
+          personalEmail: normalizedEmail,
+          department: "Admin Department",
+          designation: "Super Administrator",
+          role: "SUPER_ADMIN",
+          status: "ACTIVE",
+          avatarUrl,
+          salary: 0,
+          joinDate: new Date(),
+        },
+        include: { leaveBalances: true },
+      });
+      await ensureLeaveBalances(bootstrapped.id);
+      return NextResponse.json({ success: true, isAuthorized: true, user: bootstrapped });
+    }
+
+    // 3. Unregistered email -> record login attempt with INACTIVE status, but deny access
     const joinYear = (new Date().getFullYear() % 100).toString().padStart(2, "0");
     const generatedId = `DG-${joinYear}-${String(userCount + 1).padStart(4, "0")}`;
 
@@ -244,43 +219,6 @@ export async function GET() {
       include: { leaveBalances: true },
     });
 
-    const isSuperAdmin = normalizedEmail === ADMIN_EMAIL.toLowerCase();
-
-    if (isSuperAdmin) {
-      if (!user) {
-        user = await prisma.user.create({
-          data: {
-            employeeId: "DG-26-0001",
-            clerkId,
-            name: "Dhiraj Gaikwad",
-            email: normalizedEmail,
-            personalEmail: normalizedEmail,
-            department: "Admin Department",
-            designation: "Administrator / MD",
-            role: "ADMIN",
-            status: "ACTIVE",
-            avatarUrl,
-            salary: 1500000,
-            joinDate: new Date("2026-01-01"),
-          },
-          include: { leaveBalances: true },
-        });
-      } else {
-        user = await prisma.user.update({
-          where: { id: user.id },
-          data: {
-            role: "ADMIN",
-            clerkId: clerkId || user.clerkId,
-            avatarUrl: avatarUrl || user.avatarUrl,
-            status: "ACTIVE",
-          },
-          include: { leaveBalances: true },
-        });
-      }
-      await ensureLeaveBalances(user.id);
-      return NextResponse.json({ success: true, isAuthorized: true, user });
-    }
-
     if (user) {
       if (user.status === "INACTIVE") {
         return NextResponse.json(
@@ -307,8 +245,30 @@ export async function GET() {
       return NextResponse.json({ success: true, isAuthorized: true, user });
     }
 
-    // Unregistered email -> record in DB as INACTIVE, but deny access
     const userCount = await prisma.user.count().catch(() => 0);
+    if (userCount === 0) {
+      const bootstrapped = await prisma.user.create({
+        data: {
+          employeeId: "DG-26-0001",
+          clerkId,
+          name,
+          email: normalizedEmail,
+          personalEmail: normalizedEmail,
+          department: "Admin Department",
+          designation: "Super Administrator",
+          role: "SUPER_ADMIN",
+          status: "ACTIVE",
+          avatarUrl,
+          salary: 0,
+          joinDate: new Date(),
+        },
+        include: { leaveBalances: true },
+      });
+      await ensureLeaveBalances(bootstrapped.id);
+      return NextResponse.json({ success: true, isAuthorized: true, user: bootstrapped });
+    }
+
+    // Unregistered email -> record in DB as INACTIVE, but deny access
     const joinYear = (new Date().getFullYear() % 100).toString().padStart(2, "0");
     const generatedId = `DG-${joinYear}-${String(userCount + 1).padStart(4, "0")}`;
 

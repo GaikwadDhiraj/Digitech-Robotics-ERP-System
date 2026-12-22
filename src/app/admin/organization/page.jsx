@@ -2,6 +2,8 @@
 
 import DepartmentPermissionsModal from "@/components/DepartmentPermissionsModal";
 import {
+  isAdminRole,
+  isSuperAdminRole,
   countEnabledPermissions,
   normalizeDeptPermissions,
   DEFAULT_LOCATION_NAME,
@@ -38,7 +40,7 @@ import {
 } from "lucide-react";
 
 export default function AdminOrganizationPage() {
-  const { employees, isRealAdmin, can, refreshDepartments, refreshLocations } = useAuth();
+  const { employees, isSuperAdmin, isRealAdmin, can, refreshDepartments, refreshLocations } = useAuth();
   const [departments, setDepartments] = useState([]);
   const [officeLocations, setOfficeLocations] = useState([]);
   const [selectedLocation, setSelectedLocation] = useState("ALL");
@@ -246,7 +248,7 @@ export default function AdminOrganizationPage() {
     return (
       emp.department?.toLowerCase() === dept.name?.toLowerCase() ||
       (dept.name === "Admin Department" &&
-        (emp.department?.toLowerCase() === "administration" || emp.role === "ADMIN"))
+        (emp.department?.toLowerCase() === "administration" || isAdminRole(emp.role)))
     );
   };
 
@@ -569,7 +571,7 @@ export default function AdminOrganizationPage() {
                     </p>
 
                     {/* Dedicated Access & Permissions Row */}
-                    {(isRealAdmin || countEnabledPermissions(dept.permissions) > 0) && (() => {
+                    {(isSuperAdmin || countEnabledPermissions(dept.permissions) > 0) && (() => {
                       const cfg = normalizeDeptPermissions(dept.permissions);
                       const count = countEnabledPermissions(dept.permissions);
                       return (
@@ -598,7 +600,7 @@ export default function AdminOrganizationPage() {
                             )}
                           </div>
 
-                          {isRealAdmin && (
+                          {isSuperAdmin && (
                             <button
                               type="button"
                               onClick={() => setPermissionsDept(dept)}
@@ -1014,9 +1016,10 @@ export default function AdminOrganizationPage() {
                           <div>
                             <div className="flex items-center gap-2">
                               <h4 className="font-bold text-slate-900 text-sm">{emp.name}</h4>
-                              {emp.role === "ADMIN" && (
+                              {isAdminRole(emp.role) && (
                                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200 flex items-center gap-1">
-                                  <ShieldCheck className="w-3 h-3 text-rose-700" /> Admin
+                                  <ShieldCheck className="w-3 h-3 text-rose-700" />
+                                  {isSuperAdminRole(emp.role) ? "Super Admin" : "Admin"}
                                 </span>
                               )}
                             </div>

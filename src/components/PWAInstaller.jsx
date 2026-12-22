@@ -13,11 +13,12 @@ export default function PWAInstaller() {
   const [installedSuccessfully, setInstalledSuccessfully] = useState(false);
 
   useEffect(() => {
-    // 1. Register Service Worker
+    // 1. Register Service Worker with immediate update checks for mobile PWA push
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
       navigator.serviceWorker
-        .register("/sw.js")
+        .register("/sw.js", { scope: "/", updateViaCache: "none" })
         .then((reg) => {
+          reg.update().catch(() => {});
           console.log("[PWA] Service Worker registered with scope:", reg.scope);
         })
         .catch((err) => {

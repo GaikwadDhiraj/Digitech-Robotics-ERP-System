@@ -1,17 +1,33 @@
 import nodemailer from "nodemailer";
-import { ADMIN_EMAIL } from "./permissions.js";
 
 const DEFAULT_ERP_URL = process.env.NEXT_PUBLIC_ERP_URL || "https://erp.digitechrobotics.com";
 
+function isPlaceholderCredential(val) {
+  const s = String(val || "").trim().toLowerCase();
+  return (
+    !s ||
+    s.startsWith("your-") ||
+    s.includes("your-official-email") ||
+    s.includes("your-smtp-or-app-password") ||
+    s.includes("example.com")
+  );
+}
+
 function getMailerConfig() {
-  const user = process.env.SMTP_USER || process.env.EMAIL_USER || "";
-  const pass = process.env.SMTP_PASS || process.env.EMAIL_PASS || "";
+  const rawUser = process.env.SMTP_USER || process.env.EMAIL_USER || "";
+  const rawPass = process.env.SMTP_PASS || process.env.EMAIL_PASS || "";
+  const user = isPlaceholderCredential(rawUser) ? "" : rawUser.trim();
+  const pass = isPlaceholderCredential(rawPass) ? "" : rawPass;
   const host = process.env.SMTP_HOST || (user ? "smtp.gmail.com" : "");
   const port = parseInt(process.env.SMTP_PORT || "465", 10);
   const secure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === "true" : port === 465;
+  const rawFrom = process.env.SMTP_FROM || "";
   const from =
-    process.env.SMTP_FROM ||
-    (user ? `"Digitech Robotics ERP" <${user}>` : "noreply@digitechrobotics.com");
+    rawFrom && !isPlaceholderCredential(rawFrom)
+      ? rawFrom
+      : user
+      ? `"Digitech Robotics ERP" <${user}>`
+      : "noreply@digitechrobotics.com";
 
   return { user, pass, host, port, secure, from };
 }
@@ -152,17 +168,10 @@ export async function sendNewEmployeeWelcomeEmail(employee) {
 }
 
 export async function sendLeaveApplicationAdminEmail({ leave, employee, adminEmails = [] }) {
-  const recipientSet = new Set(
-    [
-      process.env.ADMIN_NOTIFY_EMAIL || ADMIN_EMAIL,
-      ADMIN_EMAIL,
-      ...(Array.isArray(adminEmails) ? adminEmails : []),
-    ]
-      .filter(Boolean)
-      .map((e) => e.trim().toLowerCase())
-  );
-
-  const recipients = Array.from(recipientSet);
+  const recipients = normalizeEmailList(adminEmails);
+  if (recipients.length === 0) {
+    return { sent: false, reason: "NO_ACTIVE_ADMIN_EMAIL" };
+  }
   const erpUrl = DEFAULT_ERP_URL.replace(/\/+$/, "");
   const reviewUrl = `${erpUrl}/admin/leaves`;
 

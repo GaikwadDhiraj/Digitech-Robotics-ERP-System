@@ -14,7 +14,7 @@ import {
   Globe,
 } from "lucide-react";
 import {
-  ADMIN_EMAIL,
+  isSuperAdminRole,
   ALL_LOCATIONS_VALUE,
   DEFAULT_LOCATION_NAME,
   PERMISSION_GROUPS,
@@ -49,7 +49,7 @@ export default function DepartmentPermissionsModal({
     const deptIsCommon = isAllLocationsValue(department?.location);
     const deptLocLower = normalizeLocationName(department?.location).toLowerCase();
     const list = employees.filter(
-      (e) => e.email?.toLowerCase() !== ADMIN_EMAIL.toLowerCase()
+      (e) => !isSuperAdminRole(e.role)
     );
     const matchesSearch = (e) => {
       if (!empSearch.trim()) return true;
