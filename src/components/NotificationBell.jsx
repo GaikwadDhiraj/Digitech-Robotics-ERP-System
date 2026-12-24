@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
+import { useBackHandler } from "@/lib/mobileBackHistory";
 import {
   Bell,
   BellRing,
@@ -15,6 +16,7 @@ import {
   Clock,
   Sparkles,
   ExternalLink,
+  Cake,
 } from "lucide-react";
 
 function urlBase64ToUint8Array(base64String) {
@@ -47,6 +49,7 @@ export default function NotificationBell() {
   const dropdownRef = useRef(null);
 
   const [isOpen, setIsOpen] = useState(false);
+  useBackHandler(isOpen, () => setIsOpen(false));
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [permission, setPermission] = useState("default");
@@ -364,6 +367,11 @@ export default function NotificationBell() {
         return {
           icon: <Sparkles className="w-4 h-4 text-rose-700" />,
           bg: "bg-rose-50 border-rose-200",
+        };
+      case "BIRTHDAY_REMINDER":
+        return {
+          icon: <Cake className="w-4 h-4 text-pink-600" />,
+          bg: "bg-pink-50 border-pink-200",
         };
       default:
         return {

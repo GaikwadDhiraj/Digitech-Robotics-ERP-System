@@ -1447,6 +1447,10 @@ export const dataStore = {
       contactDuringLeave: data.contactDuringLeave || null,
       documentUrl: data.documentUrl || null,
       documentName: data.documentName || null,
+      onDutyLoginPhotoUrl: data.onDutyLoginPhotoUrl || null,
+      onDutyLoginPhotoName: data.onDutyLoginPhotoName || null,
+      onDutyLogoutPhotoUrl: data.onDutyLogoutPhotoUrl || null,
+      onDutyLogoutPhotoName: data.onDutyLogoutPhotoName || null,
       status: "PENDING",
       actionNotes: null,
       actionDate: null,
@@ -1471,6 +1475,10 @@ export const dataStore = {
             contactDuringLeave: data.contactDuringLeave || null,
             documentUrl: data.documentUrl || null,
             documentName: data.documentName || null,
+            onDutyLoginPhotoUrl: data.onDutyLoginPhotoUrl || null,
+            onDutyLoginPhotoName: data.onDutyLoginPhotoName || null,
+            onDutyLogoutPhotoUrl: data.onDutyLogoutPhotoUrl || null,
+            onDutyLogoutPhotoName: data.onDutyLogoutPhotoName || null,
             status: "PENDING",
           },
           include: {
@@ -1533,6 +1541,65 @@ export const dataStore = {
       link: "/admin/leaves",
     }).catch(() => {});
     return { ...newLeave, user };
+  },
+
+  async updateLeaveDocuments(id, data) {
+    const allowedDocData = {};
+    if (data.documentUrl !== undefined) allowedDocData.documentUrl = data.documentUrl || null;
+    if (data.documentName !== undefined) allowedDocData.documentName = data.documentName || null;
+    if (data.onDutyLoginPhotoUrl !== undefined) {
+      allowedDocData.onDutyLoginPhotoUrl = data.onDutyLoginPhotoUrl || null;
+    }
+    if (data.onDutyLoginPhotoName !== undefined) {
+      allowedDocData.onDutyLoginPhotoName = data.onDutyLoginPhotoName || null;
+    }
+    if (data.onDutyLogoutPhotoUrl !== undefined) {
+      allowedDocData.onDutyLogoutPhotoUrl = data.onDutyLogoutPhotoUrl || null;
+    }
+    if (data.onDutyLogoutPhotoName !== undefined) {
+      allowedDocData.onDutyLogoutPhotoName = data.onDutyLogoutPhotoName || null;
+    }
+
+    if (await isPrismaAvailable()) {
+      const existing = await prisma.leaveRequest.findUnique({ where: { id } });
+      if (!existing) return null;
+      if (existing.status !== "PENDING") {
+        throw new Error(
+          "Supporting geo-tag images can only be edited while the leave application is pending Admin approval."
+        );
+      }
+
+      const updated = await prisma.leaveRequest.update({
+        where: { id },
+        data: allowedDocData,
+        include: { user: true },
+      });
+
+      return {
+        ...updated,
+        startDate: updated.startDate.toISOString(),
+        endDate: updated.endDate.toISOString(),
+        createdAt: updated.createdAt.toISOString(),
+        updatedAt: updated.updatedAt.toISOString(),
+      };
+    }
+
+    const index = globalMemory.__ERP_LEAVES__.findIndex((l) => l.id === id);
+    if (index === -1) return null;
+    if (globalMemory.__ERP_LEAVES__[index].status !== "PENDING") {
+      throw new Error(
+        "Supporting geo-tag images can only be edited while the leave application is pending Admin approval."
+      );
+    }
+    globalMemory.__ERP_LEAVES__[index] = {
+      ...globalMemory.__ERP_LEAVES__[index],
+      ...allowedDocData,
+      updatedAt: new Date().toISOString(),
+    };
+    const user = globalMemory.__ERP_EMPLOYEES__.find(
+      (e) => e.id === globalMemory.__ERP_LEAVES__[index].userId
+    );
+    return { ...globalMemory.__ERP_LEAVES__[index], user };
   },
 
   async updateLeaveStatus(id, { status, actionNotes, actionBy }) {

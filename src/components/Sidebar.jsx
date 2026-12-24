@@ -21,7 +21,7 @@ import {
 
 export default function Sidebar({ isMobileOpen = false, onCloseMobile }) {
   const pathname = usePathname();
-  const { isAdmin, isRealAdmin, canAccessRoute } = useAuth();
+  const { isAdmin, isRealAdmin, hasAdminAccess, canAccessRoute } = useAuth();
 
   const adminNav = [
     {
@@ -160,6 +160,85 @@ export default function Sidebar({ isMobileOpen = false, onCloseMobile }) {
             </Link>
           );
         })}
+
+        {/* Delegated Employee Extra Granted Sidebar Access */}
+        {!isAdmin && hasAdminAccess && permittedAdminNav.length > 0 && (
+          <div className="pt-4 mt-4 border-t border-slate-900 space-y-1.5">
+            <div className="text-[11px] font-bold text-rose-400 uppercase tracking-wider px-3 mb-2 flex items-center gap-1.5">
+              <Shield className="w-3 h-3" />
+              <span>Granted Access</span>
+            </div>
+            {permittedAdminNav.map((item) => {
+              const Icon = item.icon;
+              const isActive = pathname === item.href;
+              return (
+                <Link
+                  key={`granted-${item.href}`}
+                  href={item.href}
+                  onClick={() => onCloseMobile?.()}
+                  className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all group ${
+                    isActive
+                      ? "bg-linear-to-r from-rose-900 via-rose-800 to-rose-900 text-white shadow-md shadow-rose-950/40 font-bold border border-rose-700/50"
+                      : "text-slate-300 hover:bg-slate-900 hover:text-white"
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <Icon
+                      className={`w-4 h-4 transition ${
+                        isActive ? "text-rose-300" : "text-rose-400/80 group-hover:text-rose-300"
+                      }`}
+                    />
+                    <span>{item.title}</span>
+                  </div>
+                  <ChevronRight
+                    className={`w-3.5 h-3.5 transition-transform ${
+                      isActive ? "rotate-90 text-rose-300" : "text-slate-600 group-hover:translate-x-0.5"
+                    }`}
+                  />
+                </Link>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Quick Self-Service Navigation when a Delegated Employee is in Manager Console */}
+        {isAdmin && !isRealAdmin && (
+          <div className="pt-4 mt-4 border-t border-slate-900 space-y-1.5">
+            <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-3 mb-2">
+              My Self-Service
+            </div>
+            {employeeNav.map((item) => {
+              const Icon = item.icon;
+              const isActive = pathname === item.href;
+              return (
+                <Link
+                  key={`emp-${item.href}`}
+                  href={item.href}
+                  onClick={() => onCloseMobile?.()}
+                  className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all group ${
+                    isActive
+                      ? "bg-linear-to-r from-rose-900 via-rose-800 to-rose-900 text-white shadow-md shadow-rose-950/40 font-bold border border-rose-700/50"
+                      : "text-slate-300 hover:bg-slate-900 hover:text-white"
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <Icon
+                      className={`w-4 h-4 transition ${
+                        isActive ? "text-rose-300" : "text-slate-400 group-hover:text-slate-200"
+                      }`}
+                    />
+                    <span>{item.title}</span>
+                  </div>
+                  <ChevronRight
+                    className={`w-3.5 h-3.5 transition-transform ${
+                      isActive ? "rotate-90 text-rose-300" : "text-slate-600 group-hover:translate-x-0.5"
+                    }`}
+                  />
+                </Link>
+              );
+            })}
+          </div>
+        )}
       </nav>
 
       {/* Footer Info Box */}

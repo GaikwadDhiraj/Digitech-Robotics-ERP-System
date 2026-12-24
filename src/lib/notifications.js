@@ -16,6 +16,7 @@ if (!globalMemory.__ERP_PUSH_SUBS__) {
 let vapidConfigured = false;
 let cachedVapidKeys = null;
 let lastHolidayCheckIstDate = null;
+let lastBirthdayCheckIstDate = null;
 
 function isDbConfigured() {
   const url = process.env.DATABASE_URL;
@@ -457,6 +458,100 @@ export async function ensureTomorrowHolidayNotifications(getHolidaysFn, force = 
     }
   } catch (err) {
     console.warn("ensureTomorrowHolidayNotifications warning:", err.message);
+  }
+}
+
+export function getBirthdayMmDd(dobValue) {
+  if (!dobValue) return null;
+  if (typeof dobValue === "string") {
+    const trimmed = dobValue.trim();
+    const isoMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) return `${isoMatch[2]}-${isoMatch[3]}`;
+  }
+  const dt = new Date(dobValue);
+  if (Number.isNaN(dt.getTime())) return null;
+  return dt.toISOString().slice(5, 10);
+}
+
+export function findTomorrowBirthdayCelebrants(users, tomorrowStr) {
+  if (!Array.isArray(users) || !tomorrowStr) return [];
+  const tomorrowMmDd = tomorrowStr.slice(5, 10);
+  const tomorrowYear = parseInt(tomorrowStr.slice(0, 4), 10);
+  const isLeapYear =
+    (tomorrowYear % 4 === 0 && tomorrowYear % 100 !== 0) || tomorrowYear % 400 === 0;
+
+  return users.filter((u) => {
+    const mmDd = getBirthdayMmDd(u.dob);
+    if (!mmDd) return false;
+    if (mmDd === tomorrowMmDd) return true;
+    if (!isLeapYear && tomorrowMmDd === "03-01" && mmDd === "02-29") return true;
+    return false;
+  });
+}
+
+export async function ensureTomorrowBirthdayNotifications(force = false) {
+  const { todayStr, tomorrowStr } = getIstDateStrings();
+  if (!force && lastBirthdayCheckIstDate === todayStr) {
+    return;
+  }
+  lastBirthdayCheckIstDate = todayStr;
+
+  try {
+    let users = [];
+    if (await isPrismaReady()) {
+      users = await prisma.user.findMany({
+        where: { status: "ACTIVE" },
+        select: {
+          id: true,
+          role: true,
+          email: true,
+          name: true,
+          employeeId: true,
+          department: true,
+          dob: true,
+        },
+      });
+    } else {
+      users = (globalMemory.__ERP_EMPLOYEES__ || []).filter((e) => e.status === "ACTIVE");
+    }
+
+    if (!users || users.length <= 1) return;
+
+    const birthdayUsers = findTomorrowBirthdayCelebrants(users, tomorrowStr);
+
+    if (birthdayUsers.length === 0) return;
+
+    const formattedTomorrow = new Date(`${tomorrowStr}T00:00:00+05:30`).toLocaleDateString("en-IN", {
+      weekday: "long",
+      day: "numeric",
+      month: "short",
+      timeZone: "Asia/Kolkata",
+    });
+
+    for (const bUser of birthdayUsers) {
+      const dedupeKey = `BDAY_${tomorrowStr}_${bUser.id}`;
+      const deptSuffix = bUser.department ? ` (${bUser.department})` : "";
+      const title = `Birthday Tomorrow: ${bUser.name}`;
+      const message = `Reminder: Tomorrow (${formattedTomorrow}) is ${bUser.name}${deptSuffix}'s birthday! Don't forget to send your wishes.`;
+
+      const recipients = users.filter((u) => u.id !== bUser.id);
+      await Promise.allSettled(
+        recipients.map((u) =>
+          notifyUser({
+            userId: u.id,
+            recipientEmail: u.email,
+            recipientName: u.name,
+            title,
+            message,
+            type: "BIRTHDAY_REMINDER",
+            link: isAdminRole(u.role) ? "/admin/employees" : "/employee/dashboard",
+            dedupeKey,
+          })
+        )
+      );
+    }
+  } catch (err) {
+    console.warn("ensureTomorrowBirthdayNotifications warning:", err.message);
   }
 }
 

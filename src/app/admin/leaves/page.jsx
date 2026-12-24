@@ -3,6 +3,8 @@
 import React, { useState, useEffect } from "react";
 import DashboardShell from "@/components/DashboardShell";
 import Pagination from "@/components/Pagination";
+import DocumentViewerModal from "@/components/DocumentViewerModal";
+import { useBackHandler } from "@/lib/mobileBackHistory";
 import { useAuth } from "@/context/AuthContext";
 import {
   CalendarCheck,
@@ -40,6 +42,9 @@ import {
   RotateCcw,
   CheckCheck,
   Power,
+  Camera,
+  Eye,
+  Download,
 } from "lucide-react";
 
 export default function AdminLeaveSanctionsPage() {
@@ -104,6 +109,18 @@ export default function AdminLeaveSanctionsPage() {
   const [savingSetting, setSavingSetting] = useState(false);
 
   const [notification, setNotification] = useState({ type: "", message: "" });
+  const [viewingDocument, setViewingDocument] = useState(null);
+
+  useEffect(() => {
+    if (!canViewLeavesTab && canManagePolicies && activeTab === "requests") {
+      setActiveTab("policies");
+    }
+  }, [canViewLeavesTab, canManagePolicies, activeTab]);
+
+  useBackHandler(Boolean(selectedLeave), () => setSelectedLeave(null));
+  useBackHandler(Boolean(selectedCompOff), () => setSelectedCompOff(null));
+  useBackHandler(isPolicyModalOpen, () => setIsPolicyModalOpen(false));
+  useBackHandler(isHolidayModalOpen, () => setIsHolidayModalOpen(false));
 
   const openAddPolicyModal = () => {
     setEditingPolicy(null);
@@ -911,8 +928,13 @@ export default function AdminLeaveSanctionsPage() {
                                 </span>
                               </div>
 
-                              {/* Absence incharge & Contact info */}
-                              {(leave.inchargePerson || leave.contactDuringLeave || leave.documentName) && (
+                              {/* Absence incharge, Contact info & Supporting / On Duty Geo-Tag Docs */}
+                              {(leave.inchargePerson ||
+                                leave.contactDuringLeave ||
+                                leave.documentName ||
+                                leave.documentUrl ||
+                                leave.onDutyLoginPhotoUrl ||
+                                leave.onDutyLogoutPhotoUrl) && (
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] bg-slate-50 p-2.5 rounded-xl border border-slate-100 max-w-2xl">
                                   {leave.inchargePerson && (
                                     <div>
@@ -926,10 +948,115 @@ export default function AdminLeaveSanctionsPage() {
                                       <span className="text-slate-800 font-medium">{leave.contactDuringLeave}</span>
                                     </div>
                                   )}
-                                  {leave.documentName && (
-                                    <div className="sm:col-span-2 flex items-center gap-1 text-indigo-700 font-medium">
-                                      <Paperclip className="w-3 h-3" />
-                                      <span>Attached Document: {leave.documentName}</span>
+                                  {(leave.documentName || leave.documentUrl) && (
+                                    <div className="sm:col-span-2 flex flex-wrap items-center gap-2 text-indigo-700 font-medium">
+                                      <span className="inline-flex items-center gap-1">
+                                        <Paperclip className="w-3 h-3" />
+                                        Attached Document: {leave.documentName || "Supporting Document"}
+                                      </span>
+                                      {leave.documentUrl && (
+                                        <div className="flex items-center gap-1.5">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setViewingDocument({
+                                                name: leave.documentName || "Supporting Document",
+                                                data: leave.documentUrl,
+                                              })
+                                            }
+                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50 text-[10px] font-bold cursor-pointer"
+                                          >
+                                            <Eye className="w-3 h-3" />
+                                            View
+                                          </button>
+                                          <a
+                                            href={leave.documentUrl}
+                                            download={leave.documentName || "document"}
+                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 text-[10px] font-bold"
+                                          >
+                                            <Download className="w-3 h-3" />
+                                            Download
+                                          </a>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                  {(leave.onDutyLoginPhotoUrl || leave.onDutyLogoutPhotoUrl) && (
+                                    <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-slate-200/70">
+                                      {leave.onDutyLoginPhotoUrl && (
+                                        <div className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-teal-200">
+                                          <div className="flex items-center gap-2 min-w-0">
+                                            <img
+                                              src={leave.onDutyLoginPhotoUrl}
+                                              alt="Login Geo-Tag"
+                                              className="w-7 h-7 rounded object-cover border border-teal-200 shrink-0"
+                                            />
+                                            <span className="text-[10px] font-bold text-teal-800 truncate">
+                                              Login Geo-Tag
+                                            </span>
+                                          </div>
+                                          <div className="flex items-center gap-1 shrink-0">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setViewingDocument({
+                                                  name: leave.onDutyLoginPhotoName || "Login Geo-Tag Photo",
+                                                  data: leave.onDutyLoginPhotoUrl,
+                                                })
+                                              }
+                                              className="p-1 rounded bg-teal-50 text-teal-700 hover:bg-teal-100 cursor-pointer"
+                                              title="View Login Geo-Tag"
+                                            >
+                                              <Eye className="w-3 h-3" />
+                                            </button>
+                                            <a
+                                              href={leave.onDutyLoginPhotoUrl}
+                                              download={leave.onDutyLoginPhotoName || "onduty-login-geotag.jpg"}
+                                              className="p-1 rounded bg-slate-100 text-slate-700 hover:bg-slate-200"
+                                              title="Download Login Geo-Tag"
+                                            >
+                                              <Download className="w-3 h-3" />
+                                            </a>
+                                          </div>
+                                        </div>
+                                      )}
+                                      {leave.onDutyLogoutPhotoUrl && (
+                                        <div className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-indigo-200">
+                                          <div className="flex items-center gap-2 min-w-0">
+                                            <img
+                                              src={leave.onDutyLogoutPhotoUrl}
+                                              alt="Logout Geo-Tag"
+                                              className="w-7 h-7 rounded object-cover border border-indigo-200 shrink-0"
+                                            />
+                                            <span className="text-[10px] font-bold text-indigo-800 truncate">
+                                              Logout Geo-Tag
+                                            </span>
+                                          </div>
+                                          <div className="flex items-center gap-1 shrink-0">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setViewingDocument({
+                                                  name: leave.onDutyLogoutPhotoName || "Logout Geo-Tag Photo",
+                                                  data: leave.onDutyLogoutPhotoUrl,
+                                                })
+                                              }
+                                              className="p-1 rounded bg-indigo-50 text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                                              title="View Logout Geo-Tag"
+                                            >
+                                              <Eye className="w-3 h-3" />
+                                            </button>
+                                            <a
+                                              href={leave.onDutyLogoutPhotoUrl}
+                                              download={leave.onDutyLogoutPhotoName || "onduty-logout-geotag.jpg"}
+                                              className="p-1 rounded bg-slate-100 text-slate-700 hover:bg-slate-200"
+                                              title="Download Logout Geo-Tag"
+                                            >
+                                              <Download className="w-3 h-3" />
+                                            </a>
+                                          </div>
+                                        </div>
+                                      )}
                                     </div>
                                   )}
                                 </div>
@@ -1810,6 +1937,133 @@ export default function AdminLeaveSanctionsPage() {
                   <div className="bg-white p-2.5 rounded-xl border border-slate-200">
                     <span className="font-semibold text-slate-800">Reason:</span> {selectedLeave.reason}
                   </div>
+
+                  {(selectedLeave.documentUrl ||
+                    selectedLeave.onDutyLoginPhotoUrl ||
+                    selectedLeave.onDutyLogoutPhotoUrl) && (
+                    <div className="space-y-2 pt-1">
+                      {selectedLeave.documentUrl && (
+                        <div className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200">
+                          <span className="text-indigo-700 font-semibold flex items-center gap-1.5 truncate">
+                            <Paperclip className="w-3.5 h-3.5 shrink-0" />
+                            {selectedLeave.documentName || "Supporting Document"}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setViewingDocument({
+                                  name: selectedLeave.documentName || "Supporting Document",
+                                  data: selectedLeave.documentUrl,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 text-[11px] font-bold cursor-pointer"
+                            >
+                              <Eye className="w-3 h-3" />
+                              View
+                            </button>
+                            <a
+                              href={selectedLeave.documentUrl}
+                              download={selectedLeave.documentName || "document"}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold"
+                            >
+                              <Download className="w-3 h-3" />
+                              Download
+                            </a>
+                          </div>
+                        </div>
+                      )}
+
+                      {(selectedLeave.onDutyLoginPhotoUrl || selectedLeave.onDutyLogoutPhotoUrl) && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {selectedLeave.onDutyLoginPhotoUrl && (
+                            <div className="bg-white p-2.5 rounded-xl border border-teal-200 space-y-2">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[11px] font-bold text-teal-800 flex items-center gap-1">
+                                  <Camera className="w-3.5 h-3.5" />
+                                  Login Geo-Tag
+                                </span>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setViewingDocument({
+                                        name: selectedLeave.onDutyLoginPhotoName || "Login Geo-Tag Photo",
+                                        data: selectedLeave.onDutyLoginPhotoUrl,
+                                      })
+                                    }
+                                    className="px-2 py-0.5 rounded bg-teal-50 text-teal-700 text-[10px] font-bold hover:bg-teal-100 cursor-pointer"
+                                  >
+                                    View
+                                  </button>
+                                  <a
+                                    href={selectedLeave.onDutyLoginPhotoUrl}
+                                    download={selectedLeave.onDutyLoginPhotoName || "onduty-login-geotag.jpg"}
+                                    className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold hover:bg-slate-200"
+                                  >
+                                    Save
+                                  </a>
+                                </div>
+                              </div>
+                              <img
+                                src={selectedLeave.onDutyLoginPhotoUrl}
+                                alt="On Duty Login Geo-Tag"
+                                onClick={() =>
+                                  setViewingDocument({
+                                    name: selectedLeave.onDutyLoginPhotoName || "Login Geo-Tag Photo",
+                                    data: selectedLeave.onDutyLoginPhotoUrl,
+                                  })
+                                }
+                                className="w-full h-24 object-cover rounded-lg border border-teal-100 cursor-pointer"
+                              />
+                            </div>
+                          )}
+                          {selectedLeave.onDutyLogoutPhotoUrl && (
+                            <div className="bg-white p-2.5 rounded-xl border border-indigo-200 space-y-2">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[11px] font-bold text-indigo-800 flex items-center gap-1">
+                                  <Camera className="w-3.5 h-3.5" />
+                                  Logout Geo-Tag
+                                </span>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setViewingDocument({
+                                        name: selectedLeave.onDutyLogoutPhotoName || "Logout Geo-Tag Photo",
+                                        data: selectedLeave.onDutyLogoutPhotoUrl,
+                                      })
+                                    }
+                                    className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold hover:bg-indigo-100 cursor-pointer"
+                                  >
+                                    View
+                                  </button>
+                                  <a
+                                    href={selectedLeave.onDutyLogoutPhotoUrl}
+                                    download={selectedLeave.onDutyLogoutPhotoName || "onduty-logout-geotag.jpg"}
+                                    className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold hover:bg-slate-200"
+                                  >
+                                    Save
+                                  </a>
+                                </div>
+                              </div>
+                              <img
+                                src={selectedLeave.onDutyLogoutPhotoUrl}
+                                alt="On Duty Logout Geo-Tag"
+                                onClick={() =>
+                                  setViewingDocument({
+                                    name: selectedLeave.onDutyLogoutPhotoName || "Logout Geo-Tag Photo",
+                                    data: selectedLeave.onDutyLogoutPhotoUrl,
+                                  })
+                                }
+                                className="w-full h-24 object-cover rounded-lg border border-indigo-100 cursor-pointer"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Remarks */}
@@ -2211,6 +2465,11 @@ export default function AdminLeaveSanctionsPage() {
             </div>
           </div>
         )}
+
+        <DocumentViewerModal
+          doc={viewingDocument}
+          onClose={() => setViewingDocument(null)}
+        />
       </div>
     </DashboardShell>
   );

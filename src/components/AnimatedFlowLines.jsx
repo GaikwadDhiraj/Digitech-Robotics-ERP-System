@@ -82,7 +82,7 @@ export default function AnimatedFlowLines({ className = "" }) {
       aria-hidden="true"
     >
       <svg
-        className="w-full h-full min-w-[1000px] min-h-[600px] object-cover"
+        className="w-full h-full object-cover"
         viewBox="0 0 1600 1000"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"

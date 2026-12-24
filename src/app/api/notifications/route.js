@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { dataStore } from "@/lib/dataStore";
 import {
   ensureTomorrowHolidayNotifications,
+  ensureTomorrowBirthdayNotifications,
   getUserNotifications,
   markNotificationRead,
   markAllNotificationsRead,
@@ -19,8 +20,11 @@ export async function GET(request) {
       );
     }
 
-    // Automatically check & generate tomorrow's holiday reminder (1 day prior) for all users
-    await ensureTomorrowHolidayNotifications(dataStore.getHolidays.bind(dataStore));
+    // Automatically check & generate tomorrow's holiday & birthday reminders (1 day prior)
+    await Promise.all([
+      ensureTomorrowHolidayNotifications(dataStore.getHolidays.bind(dataStore)),
+      ensureTomorrowBirthdayNotifications(),
+    ]);
 
     const data = await getUserNotifications(userId);
     return NextResponse.json({ success: true, data });

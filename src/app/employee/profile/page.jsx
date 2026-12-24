@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import DashboardShell from "@/components/DashboardShell";
 import ProfilePhotoModal from "@/components/ProfilePhotoModal";
 import DocumentViewerModal from "@/components/DocumentViewerModal";
+import { useBackHandler } from "@/lib/mobileBackHistory";
 import { useAuth } from "@/context/AuthContext";
 import {
   User,
@@ -76,6 +77,9 @@ export default function EmployeeProfilePage() {
   const [successMessage, setSuccessMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [activeTab, setActiveTab] = useState("personal");
+
+  useBackHandler(activeTab !== "personal", () => setActiveTab("personal"));
+  useBackHandler(isPhotoModalOpen, () => setIsPhotoModalOpen(false));
 
   useEffect(() => {
     if (currentUser) {

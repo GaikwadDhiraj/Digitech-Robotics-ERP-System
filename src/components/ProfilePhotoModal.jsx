@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
+import { useBackHandler } from "@/lib/mobileBackHistory";
 import {
   Camera,
   Trash2,
@@ -19,6 +20,8 @@ export default function ProfilePhotoModal({ isOpen, onClose }) {
   const [previewUrl, setPreviewUrl] = useState(currentUser?.avatarUrl || "");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState({ type: "", text: "" });
+
+  useBackHandler(Boolean(isOpen && currentUser), () => onClose?.());
 
   if (!isOpen || !currentUser) return null;
 

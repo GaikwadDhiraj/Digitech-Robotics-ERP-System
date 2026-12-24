@@ -17,6 +17,7 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import DashboardShell from "@/components/DashboardShell";
 import Pagination from "@/components/Pagination";
+import { useBackHandler } from "@/lib/mobileBackHistory";
 import { useAuth } from "@/context/AuthContext";
 import {
   Building2,
@@ -62,6 +63,12 @@ export default function AdminOrganizationPage() {
 
   // Form State
   const [permissionsDept, setPermissionsDept] = useState(null);
+
+  useBackHandler(isModalOpen, () => setIsModalOpen(false));
+  useBackHandler(isLocationModalOpen, () => setIsLocationModalOpen(false));
+  useBackHandler(Boolean(deleteConfirmDept), () => setDeleteConfirmDept(null));
+  useBackHandler(Boolean(selectedDeptForEmployees), () => setSelectedDeptForEmployees(null));
+  useBackHandler(Boolean(permissionsDept), () => setPermissionsDept(null));
   const [formData, setFormData] = useState({
     name: "",
     code: "",

@@ -123,6 +123,10 @@ model LeaveRequest {
   contactDuringLeave  String?     // Address and contact number during leave
   documentUrl         String?     // Uploaded document (optional)
   documentName        String?
+  onDutyLoginPhotoUrl  String?    // On-Duty Login geo-tag image
+  onDutyLoginPhotoName String?
+  onDutyLogoutPhotoUrl String?    // On-Duty Logout geo-tag image
+  onDutyLogoutPhotoName String?
   status              LeaveStatus @default(PENDING)
   actionNotes         String?     // Admin's remarks when approving/rejecting
   actionDate          DateTime?

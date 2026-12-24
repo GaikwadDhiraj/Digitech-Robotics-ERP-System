@@ -7,6 +7,7 @@ import MonthlyAttendanceCalendar from "@/components/MonthlyAttendanceCalendar";
 import AttendanceCsvExportModal from "@/components/AttendanceCsvExportModal";
 import UserPermissionsModal from "@/components/UserPermissionsModal";
 import DocumentViewerModal from "@/components/DocumentViewerModal";
+import { useBackHandler } from "@/lib/mobileBackHistory";
 import {
   isSuperAdminRole,
   isAdminRole,
@@ -76,6 +77,13 @@ export default function AdminEmployeesPage() {
   const [viewingLeaveHistory, setViewingLeaveHistory] = useState(null);
   const [leaveHistoryRecords, setLeaveHistoryRecords] = useState([]);
   const [loadingLeaves, setLoadingLeaves] = useState(false);
+
+  useBackHandler(isAddEditModalOpen, () => setIsAddEditModalOpen(false));
+  useBackHandler(Boolean(viewingProfile), () => setViewingProfile(null));
+  useBackHandler(Boolean(viewingCalendarEmployee), () => setViewingCalendarEmployee(null));
+  useBackHandler(Boolean(viewingLeaveHistory), () => setViewingLeaveHistory(null));
+  useBackHandler(isExportModalOpen, () => setIsExportModalOpen(false));
+  useBackHandler(Boolean(permissionsUser), () => setPermissionsUser(null));
 
   const [notification, setNotification] = useState({ type: "", message: "" });
   const [modalError, setModalError] = useState("");

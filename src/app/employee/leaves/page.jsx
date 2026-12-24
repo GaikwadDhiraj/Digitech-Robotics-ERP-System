@@ -3,6 +3,8 @@
 import React, { useState, useEffect } from "react";
 import DashboardShell from "@/components/DashboardShell";
 import Pagination from "@/components/Pagination";
+import DocumentViewerModal from "@/components/DocumentViewerModal";
+import { useBackHandler } from "@/lib/mobileBackHistory";
 import { useAuth } from "@/context/AuthContext";
 import {
   CalendarPlus,
@@ -22,6 +24,12 @@ import {
   Info,
   Sparkles,
   ArrowRight,
+  Camera,
+  Eye,
+  Download,
+  Edit2,
+  Trash2,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 
@@ -52,7 +60,25 @@ export default function EmployeeLeavePage() {
     inchargePerson: "",
     contactDuringLeave: "",
     documentName: "",
+    documentUrl: "",
+    onDutyLoginPhotoUrl: "",
+    onDutyLoginPhotoName: "",
+    onDutyLogoutPhotoUrl: "",
+    onDutyLogoutPhotoName: "",
   });
+
+  const [viewingDocument, setViewingDocument] = useState(null);
+  const [editingGeoLeave, setEditingGeoLeave] = useState(null);
+  const [geoEditForm, setGeoEditForm] = useState({
+    onDutyLoginPhotoUrl: "",
+    onDutyLoginPhotoName: "",
+    onDutyLogoutPhotoUrl: "",
+    onDutyLogoutPhotoName: "",
+  });
+  const [savingGeoEdit, setSavingGeoEdit] = useState(false);
+
+  useBackHandler(Boolean(viewingDocument), () => setViewingDocument(null));
+  useBackHandler(Boolean(editingGeoLeave), () => setEditingGeoLeave(null));
 
   // Fetch employee leaves and leave balances
   const loadData = async () => {
@@ -134,15 +160,91 @@ export default function EmployeeLeavePage() {
     }
   };
 
-  // Mock document file selection
+  const MAX_DOC_SIZE_BYTES = 512 * 1024; // 512 KB
+
+  const readFileAsDataUrl = (file, onDone) => {
+    if (!file) return;
+    if (file.size > MAX_DOC_SIZE_BYTES) {
+      const kb = (file.size / 1024).toFixed(0);
+      setNotification({
+        type: "error",
+        message: `File "${file.name}" (${kb} KB) exceeds the 512 KB maximum size limit.`,
+      });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      onDone(reader.result, file.name);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // Document file upload (Base64 Data URL up to 512 KB)
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
-    if (file) {
+    if (!file) return;
+    readFileAsDataUrl(file, (dataUrl, fileName) => {
       setFormData((prev) => ({
         ...prev,
-        documentName: file.name,
-        documentUrl: `/uploads/${file.name}`,
+        documentName: fileName,
+        documentUrl: dataUrl,
       }));
+    });
+    e.target.value = "";
+  };
+
+  const handleOnDutyPhotoUpload = (e, urlKey, nameKey, targetSetter) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    readFileAsDataUrl(file, (dataUrl, fileName) => {
+      targetSetter((prev) => ({
+        ...prev,
+        [urlKey]: dataUrl,
+        [nameKey]: fileName,
+      }));
+    });
+    e.target.value = "";
+  };
+
+  const openGeoEditModal = (leave) => {
+    setEditingGeoLeave(leave);
+    setGeoEditForm({
+      onDutyLoginPhotoUrl: leave.onDutyLoginPhotoUrl || "",
+      onDutyLoginPhotoName: leave.onDutyLoginPhotoName || "",
+      onDutyLogoutPhotoUrl: leave.onDutyLogoutPhotoUrl || "",
+      onDutyLogoutPhotoName: leave.onDutyLogoutPhotoName || "",
+    });
+  };
+
+  const handleSaveGeoPhotos = async (e) => {
+    e.preventDefault();
+    if (!editingGeoLeave?.id) return;
+    setSavingGeoEdit(true);
+    setNotification({ type: "", message: "" });
+    try {
+      const res = await fetch(`/api/leaves/${editingGeoLeave.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(geoEditForm),
+      });
+      const result = await res.json();
+      if (res.ok && result.success) {
+        setNotification({
+          type: "success",
+          message: "On Duty geo-tag Login & Logout photos updated cleanly!",
+        });
+        setEditingGeoLeave(null);
+        loadData();
+      } else {
+        setNotification({
+          type: "error",
+          message: result.error || "Failed to update On Duty geo-tag photos.",
+        });
+      }
+    } catch {
+      setNotification({ type: "error", message: "Error saving geo-tag photos." });
+    } finally {
+      setSavingGeoEdit(false);
     }
   };
 
@@ -205,6 +307,10 @@ export default function EmployeeLeavePage() {
           contactDuringLeave: formData.contactDuringLeave,
           documentName: formData.documentName,
           documentUrl: formData.documentUrl,
+          onDutyLoginPhotoUrl: isUnlimitedType ? formData.onDutyLoginPhotoUrl : null,
+          onDutyLoginPhotoName: isUnlimitedType ? formData.onDutyLoginPhotoName : null,
+          onDutyLogoutPhotoUrl: isUnlimitedType ? formData.onDutyLogoutPhotoUrl : null,
+          onDutyLogoutPhotoName: isUnlimitedType ? formData.onDutyLogoutPhotoName : null,
         }),
       });
 
@@ -215,7 +321,7 @@ export default function EmployeeLeavePage() {
           message: "Leave application submitted successfully! Waiting for admin sanction.",
         });
         setFormData({
-          leaveType: "Casual Leave",
+          leaveType: balances[0]?.leaveType || "Casual Leave",
           startDate: "",
           endDate: "",
           isHalfDay: false,
@@ -225,6 +331,11 @@ export default function EmployeeLeavePage() {
           inchargePerson: "",
           contactDuringLeave: "",
           documentName: "",
+          documentUrl: "",
+          onDutyLoginPhotoUrl: "",
+          onDutyLoginPhotoName: "",
+          onDutyLogoutPhotoUrl: "",
+          onDutyLogoutPhotoName: "",
         });
         loadData();
       } else {
@@ -532,31 +643,163 @@ export default function EmployeeLeavePage() {
                   />
                 </div>
 
-                {/* Upload document (optional) */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5 flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
-                      <Paperclip className="w-3.5 h-3.5 text-slate-400" />
-                      Upload Supporting Document
-                    </span>
-                    <span className="text-[10px] font-normal text-slate-400">(Optional - Medical/Tickets)</span>
-                  </label>
-                  <div className="relative">
-                    <input
-                      type="file"
-                      id="docUpload"
-                      onChange={handleFileChange}
-                      className="hidden"
-                    />
-                    <label
-                      htmlFor="docUpload"
-                      className="w-full flex items-center justify-center gap-2 px-3 py-2 border border-dashed border-slate-300 hover:border-indigo-500 bg-slate-50 hover:bg-indigo-50/50 rounded-xl text-xs text-slate-600 font-medium cursor-pointer transition"
-                    >
-                      <Upload className="w-3.5 h-3.5 text-indigo-600" />
-                      <span>{formData.documentName ? formData.documentName : "Choose PDF / Image File"}</span>
-                    </label>
+                {/* On Duty Geo-Tag Login & Logout Photos OR General Supporting Document */}
+                {isUnlimitedType ? (
+                  <div className="p-3.5 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-sky-950 flex items-center gap-1.5">
+                        <Camera className="w-4 h-4 text-sky-700" />
+                        On Duty Geo-Tag Photos (Login &amp; Logout)
+                      </span>
+                      <span className="text-[10px] font-bold text-sky-700 bg-white border border-sky-200 px-2 py-0.5 rounded-full">
+                        Max 512 KB each
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-sky-800 leading-snug">
+                      Attach your check-in (login) and check-out (logout) geo-tagged photos. You can also upload or update them later while Admin approval is pending.
+                    </p>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {/* Login Geo-Tag */}
+                      <div className="p-2.5 bg-white rounded-xl border border-sky-200/80 space-y-2">
+                        <div className="text-[11px] font-bold text-slate-800">Login Geo-Tag Image</div>
+                        {formData.onDutyLoginPhotoUrl ? (
+                          <div className="space-y-1.5">
+                            <img
+                              src={formData.onDutyLoginPhotoUrl}
+                              alt="Login Geo-Tag"
+                              className="w-full h-24 object-cover rounded-lg border border-slate-200"
+                            />
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-[10px] text-slate-500 truncate">{formData.onDutyLoginPhotoName}</span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setViewingDocument({
+                                      title: "Login Geo-Tag Photo",
+                                      name: formData.onDutyLoginPhotoName || "Login_GeoTag.jpg",
+                                      url: formData.onDutyLoginPhotoUrl,
+                                    })
+                                  }
+                                  className="p-1 text-sky-700 hover:bg-sky-50 rounded"
+                                  title="View Photo"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setFormData((p) => ({ ...p, onDutyLoginPhotoUrl: "", onDutyLoginPhotoName: "" }))
+                                  }
+                                  className="p-1 text-rose-600 hover:bg-rose-50 rounded"
+                                  title="Remove Photo"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <label className="w-full flex items-center justify-center gap-1.5 px-2.5 py-2 border border-dashed border-sky-300 hover:border-sky-500 bg-sky-50/40 rounded-lg text-[11px] text-sky-800 font-semibold cursor-pointer transition">
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>Upload Login Image</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) =>
+                                handleOnDutyPhotoUpload(e, "onDutyLoginPhotoUrl", "onDutyLoginPhotoName", setFormData)
+                              }
+                              className="hidden"
+                            />
+                          </label>
+                        )}
+                      </div>
+
+                      {/* Logout Geo-Tag */}
+                      <div className="p-2.5 bg-white rounded-xl border border-sky-200/80 space-y-2">
+                        <div className="text-[11px] font-bold text-slate-800">Logout Geo-Tag Image</div>
+                        {formData.onDutyLogoutPhotoUrl ? (
+                          <div className="space-y-1.5">
+                            <img
+                              src={formData.onDutyLogoutPhotoUrl}
+                              alt="Logout Geo-Tag"
+                              className="w-full h-24 object-cover rounded-lg border border-slate-200"
+                            />
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-[10px] text-slate-500 truncate">{formData.onDutyLogoutPhotoName}</span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setViewingDocument({
+                                      title: "Logout Geo-Tag Photo",
+                                      name: formData.onDutyLogoutPhotoName || "Logout_GeoTag.jpg",
+                                      url: formData.onDutyLogoutPhotoUrl,
+                                    })
+                                  }
+                                  className="p-1 text-sky-700 hover:bg-sky-50 rounded"
+                                  title="View Photo"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setFormData((p) => ({ ...p, onDutyLogoutPhotoUrl: "", onDutyLogoutPhotoName: "" }))
+                                  }
+                                  className="p-1 text-rose-600 hover:bg-rose-50 rounded"
+                                  title="Remove Photo"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <label className="w-full flex items-center justify-center gap-1.5 px-2.5 py-2 border border-dashed border-sky-300 hover:border-sky-500 bg-sky-50/40 rounded-lg text-[11px] text-sky-800 font-semibold cursor-pointer transition">
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>Upload Logout Image</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) =>
+                                handleOnDutyPhotoUpload(e, "onDutyLogoutPhotoUrl", "onDutyLogoutPhotoName", setFormData)
+                              }
+                              className="hidden"
+                            />
+                          </label>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5 flex items-center justify-between">
+                      <span className="flex items-center gap-1.5">
+                        <Paperclip className="w-3.5 h-3.5 text-slate-400" />
+                        Upload Supporting Document
+                      </span>
+                      <span className="text-[10px] font-normal text-slate-400">(Optional - Max 512 KB)</span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="file"
+                        id="docUpload"
+                        accept=".pdf,image/*"
+                        onChange={handleFileChange}
+                        className="hidden"
+                      />
+                      <label
+                        htmlFor="docUpload"
+                        className="w-full flex items-center justify-center gap-2 px-3 py-2 border border-dashed border-slate-300 hover:border-indigo-500 bg-slate-50 hover:bg-indigo-50/50 rounded-xl text-xs text-slate-600 font-medium cursor-pointer transition"
+                      >
+                        <Upload className="w-3.5 h-3.5 text-indigo-600" />
+                        <span>{formData.documentName ? formData.documentName : "Choose PDF / Image File"}</span>
+                      </label>
+                    </div>
+                  </div>
+                )}
 
                 {/* Reason */}
                 <div>
@@ -686,11 +929,137 @@ export default function EmployeeLeavePage() {
                               </div>
                             )}
                             {leave.documentName && (
-                              <div className="sm:col-span-2 flex items-center gap-1.5 text-indigo-700 font-medium">
-                                <Paperclip className="w-3 h-3" />
-                                <span>Attached: {leave.documentName}</span>
+                              <div className="sm:col-span-2 flex items-center justify-between gap-2 text-indigo-700 font-medium">
+                                <span className="flex items-center gap-1.5 truncate">
+                                  <Paperclip className="w-3 h-3 shrink-0" />
+                                  <span className="truncate">Attached: {leave.documentName}</span>
+                                </span>
+                                {leave.documentUrl && leave.documentUrl.startsWith("data:") && (
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setViewingDocument({
+                                          title: "Supporting Leave Document",
+                                          name: leave.documentName,
+                                          url: leave.documentUrl,
+                                        })
+                                      }
+                                      className="px-2 py-0.5 rounded bg-white border border-indigo-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Eye className="w-3 h-3" /> View
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             )}
+                          </div>
+                        )}
+
+                        {/* On Duty Geo-Tag Photos Vault + Editable Before Approval */}
+                        {(leave.leaveType === "On Duty Leave" ||
+                          leave.leaveType === "In Duty Leave" ||
+                          leave.onDutyLoginPhotoUrl ||
+                          leave.onDutyLogoutPhotoUrl) && (
+                          <div className="p-3 rounded-xl bg-sky-50/60 border border-sky-200/80 space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-sky-950 flex items-center gap-1.5">
+                                <Camera className="w-3.5 h-3.5 text-sky-700" />
+                                On Duty Geo-Tag Verification Images
+                              </span>
+                              {isPending && (
+                                <button
+                                  type="button"
+                                  onClick={() => openGeoEditModal(leave)}
+                                  className="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-bold flex items-center gap-1 transition cursor-pointer shadow-2xs"
+                                >
+                                  <Edit2 className="w-3 h-3" />
+                                  <span>
+                                    {leave.onDutyLoginPhotoUrl || leave.onDutyLogoutPhotoUrl
+                                      ? "Edit / Update Geo-Tag Photos"
+                                      : "Upload Geo-Tag Photos"}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              <div className="p-2 bg-white rounded-lg border border-sky-100 flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  {leave.onDutyLoginPhotoUrl ? (
+                                    <img
+                                      src={leave.onDutyLoginPhotoUrl}
+                                      alt="Login Geo-Tag"
+                                      className="w-9 h-9 rounded object-cover border border-slate-200 shrink-0"
+                                    />
+                                  ) : (
+                                    <div className="w-9 h-9 rounded bg-slate-100 flex items-center justify-center text-slate-400 shrink-0">
+                                      <Camera className="w-4 h-4" />
+                                    </div>
+                                  )}
+                                  <div className="min-w-0">
+                                    <div className="text-[10px] font-bold text-slate-800">Login Geo-Tag</div>
+                                    <div className="text-[10px] text-slate-500 truncate">
+                                      {leave.onDutyLoginPhotoName || "Not uploaded yet"}
+                                    </div>
+                                  </div>
+                                </div>
+                                {leave.onDutyLoginPhotoUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setViewingDocument({
+                                        title: "On Duty Login Geo-Tag Image",
+                                        name: leave.onDutyLoginPhotoName || "Login_GeoTag.jpg",
+                                        url: leave.onDutyLoginPhotoUrl,
+                                      })
+                                    }
+                                    className="p-1.5 text-sky-700 bg-sky-50 hover:bg-sky-100 rounded-lg shrink-0 cursor-pointer"
+                                    title="View Login Geo-Tag Image"
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="p-2 bg-white rounded-lg border border-sky-100 flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  {leave.onDutyLogoutPhotoUrl ? (
+                                    <img
+                                      src={leave.onDutyLogoutPhotoUrl}
+                                      alt="Logout Geo-Tag"
+                                      className="w-9 h-9 rounded object-cover border border-slate-200 shrink-0"
+                                    />
+                                  ) : (
+                                    <div className="w-9 h-9 rounded bg-slate-100 flex items-center justify-center text-slate-400 shrink-0">
+                                      <Camera className="w-4 h-4" />
+                                    </div>
+                                  )}
+                                  <div className="min-w-0">
+                                    <div className="text-[10px] font-bold text-slate-800">Logout Geo-Tag</div>
+                                    <div className="text-[10px] text-slate-500 truncate">
+                                      {leave.onDutyLogoutPhotoName || "Not uploaded yet"}
+                                    </div>
+                                  </div>
+                                </div>
+                                {leave.onDutyLogoutPhotoUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setViewingDocument({
+                                        title: "On Duty Logout Geo-Tag Image",
+                                        name: leave.onDutyLogoutPhotoName || "Logout_GeoTag.jpg",
+                                        url: leave.onDutyLogoutPhotoUrl,
+                                      })
+                                    }
+                                    className="p-1.5 text-sky-700 bg-sky-50 hover:bg-sky-100 rounded-lg shrink-0 cursor-pointer"
+                                    title="View Logout Geo-Tag Image"
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
                           </div>
                         )}
 
@@ -741,6 +1110,154 @@ export default function EmployeeLeavePage() {
             </div>
           </div>
         </div>
+
+        {/* MODAL: Edit On Duty Geo-Tag Photos (Allowed While Status is PENDING) */}
+        {editingGeoLeave && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in">
+            <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-lg w-full overflow-hidden">
+              <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 bg-sky-100 text-sky-800 rounded-xl">
+                    <Camera className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-sm text-slate-900">Upload / Edit On Duty Geo-Tag Photos</h3>
+                    <p className="text-[11px] text-slate-500">
+                      Editable until Admin approves or rejects your application.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingGeoLeave(null)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-xl hover:bg-slate-200/70 transition cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveGeoPhotos} className="p-5 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {/* Login Geo-Tag */}
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                    <div className="text-xs font-bold text-slate-900">Login Geo-Tag Photo</div>
+                    {geoEditForm.onDutyLoginPhotoUrl ? (
+                      <div className="space-y-2">
+                        <img
+                          src={geoEditForm.onDutyLoginPhotoUrl}
+                          alt="Login Geo-Tag"
+                          className="w-full h-32 object-cover rounded-xl border border-slate-200 bg-white"
+                        />
+                        <div className="text-[10px] text-slate-500 truncate">
+                          {geoEditForm.onDutyLoginPhotoName || "Login_GeoTag.jpg"}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="h-32 rounded-xl border border-dashed border-slate-300 bg-white flex flex-col items-center justify-center text-[11px] text-slate-400">
+                        <Camera className="w-6 h-6 mb-1" />
+                        No login image yet
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <label className="flex-1 text-center px-3 py-1.5 bg-sky-700 hover:bg-sky-800 text-white rounded-xl text-[11px] font-bold cursor-pointer transition">
+                        {geoEditForm.onDutyLoginPhotoUrl ? "Replace Photo" : "Upload Photo"}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) =>
+                            handleOnDutyPhotoUpload(e, "onDutyLoginPhotoUrl", "onDutyLoginPhotoName", setGeoEditForm)
+                          }
+                          className="hidden"
+                        />
+                      </label>
+                      {geoEditForm.onDutyLoginPhotoUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setGeoEditForm((p) => ({ ...p, onDutyLoginPhotoUrl: "", onDutyLoginPhotoName: "" }))
+                          }
+                          className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg border border-rose-200"
+                          title="Remove Login Photo"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Logout Geo-Tag */}
+                  <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                    <div className="text-xs font-bold text-slate-900">Logout Geo-Tag Photo</div>
+                    {geoEditForm.onDutyLogoutPhotoUrl ? (
+                      <div className="space-y-2">
+                        <img
+                          src={geoEditForm.onDutyLogoutPhotoUrl}
+                          alt="Logout Geo-Tag"
+                          className="w-full h-32 object-cover rounded-xl border border-slate-200 bg-white"
+                        />
+                        <div className="text-[10px] text-slate-500 truncate">
+                          {geoEditForm.onDutyLogoutPhotoName || "Logout_GeoTag.jpg"}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="h-32 rounded-xl border border-dashed border-slate-300 bg-white flex flex-col items-center justify-center text-[11px] text-slate-400">
+                        <Camera className="w-6 h-6 mb-1" />
+                        No logout image yet
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <label className="flex-1 text-center px-3 py-1.5 bg-sky-700 hover:bg-sky-800 text-white rounded-xl text-[11px] font-bold cursor-pointer transition">
+                        {geoEditForm.onDutyLogoutPhotoUrl ? "Replace Photo" : "Upload Photo"}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) =>
+                            handleOnDutyPhotoUpload(e, "onDutyLogoutPhotoUrl", "onDutyLogoutPhotoName", setGeoEditForm)
+                          }
+                          className="hidden"
+                        />
+                      </label>
+                      {geoEditForm.onDutyLogoutPhotoUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setGeoEditForm((p) => ({ ...p, onDutyLogoutPhotoUrl: "", onDutyLogoutPhotoName: "" }))
+                          }
+                          className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg border border-rose-200"
+                          title="Remove Logout Photo"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingGeoLeave(null)}
+                    className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingGeoEdit}
+                    className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-xs transition disabled:opacity-60 cursor-pointer"
+                  >
+                    {savingGeoEdit ? "Saving Photos..." : "Save Geo-Tag Photos"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        <DocumentViewerModal
+          doc={viewingDocument}
+          onClose={() => setViewingDocument(null)}
+        />
       </div>
     </DashboardShell>
   );

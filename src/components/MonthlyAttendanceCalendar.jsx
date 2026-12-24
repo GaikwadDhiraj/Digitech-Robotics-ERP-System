@@ -25,6 +25,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { resolveAttendanceDisplay, formatDurationLabel } from "@/lib/attendanceUtils";
+import { useBackHandler } from "@/lib/mobileBackHistory";
 
 const MONTHS = [
   { value: 0, label: "January" },
@@ -125,6 +126,8 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
 
   // Comp Off Claim Modal State (Employee view only)
   const [isCompOffModalOpen, setIsCompOffModalOpen] = useState(false);
+  useBackHandler(Boolean(isAdminView && onClose && targetUser), () => onClose?.());
+  useBackHandler(isCompOffModalOpen, () => setIsCompOffModalOpen(false));
   const [compOffForm, setCompOffForm] = useState({
     date: "",
     entryTime: "09:30 AM",
@@ -412,6 +415,8 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
     let remainingWorkingDays = 0;
     let elapsedWorkingDays = 0;
     let presentDays = 0;
+    let fullHoursDays = 0;
+    let under8HoursDays = 0;
     let absentDays = 0;
     const typeWiseLeaves = {};
 
@@ -434,6 +439,13 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
         } else if (d.attendance) {
           elapsedWorkingDays++;
           presentDays++;
+          const isUnder8 =
+            Boolean(d.attendance.exitTime) && Number(d.attendance.hoursWorked || 0) < 8;
+          if (isUnder8) {
+            under8HoursDays++;
+          } else {
+            fullHoursDays++;
+          }
         } else {
           elapsedWorkingDays++;
           absentDays++;
@@ -455,6 +467,8 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
       elapsedWorkingDays,
       remainingWorkingDays,
       presentDays,
+      fullHoursDays,
+      under8HoursDays,
       absentDays,
       presentPercentage,
       leaveApprovedCount,
@@ -470,7 +484,8 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
 
   const circumference = 2 * Math.PI * 38;
   const totalDays = Math.max(1, analysis.totalDays);
-  const presentStroke = (analysis.presentDays / totalDays) * circumference;
+  const fullHoursStroke = (analysis.fullHoursDays / totalDays) * circumference;
+  const under8Stroke = (analysis.under8HoursDays / totalDays) * circumference;
   const absentStroke = (analysis.absentDays / totalDays) * circumference;
   const remainingWorkingDaysStroke = (analysis.remainingWorkingDays / totalDays) * circumference;
   const leaveApprovedStroke = (analysis.leaveApprovedCount / totalDays) * circumference;
@@ -479,7 +494,9 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
   const weekendStroke = (analysis.weekendCount / totalDays) * circumference;
 
   let currentOffset = 0;
-  currentOffset += presentStroke;
+  currentOffset += fullHoursStroke;
+  const under8Offset = currentOffset;
+  currentOffset += under8Stroke;
   const absentOffset = currentOffset;
   currentOffset += absentStroke;
   const remainingWorkingDaysOffset = currentOffset;
@@ -632,7 +649,7 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                   fill="transparent"
                   stroke="#10b981"
                   strokeWidth={hoveredSegment === "present" ? "14" : "11"}
-                  strokeDasharray={`${presentStroke} ${circumference}`}
+                  strokeDasharray={`${fullHoursStroke} ${circumference}`}
                   strokeDashoffset="0"
                   className="cursor-pointer transition-all duration-300 hover:opacity-100"
                   style={{
@@ -642,6 +659,25 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                   onMouseEnter={() => setHoveredSegment("present")}
                   onMouseLeave={() => setHoveredSegment(null)}
                 />
+                {analysis.under8HoursDays > 0 && (
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="38"
+                    fill="transparent"
+                    stroke="#f97316"
+                    strokeWidth={hoveredSegment === "under8" ? "14" : "11"}
+                    strokeDasharray={`${under8Stroke} ${circumference}`}
+                    strokeDashoffset={`-${under8Offset}`}
+                    className="cursor-pointer transition-all duration-300"
+                    style={{
+                      opacity: hoveredSegment && hoveredSegment !== "under8" ? 0.35 : 1,
+                      filter: hoveredSegment === "under8" ? "drop-shadow(0 0 6px rgba(249, 115, 22, 0.6))" : "none",
+                    }}
+                    onMouseEnter={() => setHoveredSegment("under8")}
+                    onMouseLeave={() => setHoveredSegment(null)}
+                  />
+                )}
                 {analysis.absentDays > 0 && (
                   <circle
                     cx="50"
@@ -753,11 +789,20 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none p-3 animate-in fade-in duration-200">
                 {hoveredSegment === "present" && (
                   <>
-                    <span className="text-3xl font-black text-emerald-600">{analysis.presentDays}</span>
+                    <span className="text-3xl font-black text-emerald-600">{analysis.fullHoursDays}</span>
                     <span className="text-[10px] font-black uppercase text-emerald-800 tracking-wider">
-                      {analysis.isCurrentMonthSelected ? "Present (Biometric)" : "Present Days"}
+                      Full Duty (&ge;8 Hrs)
                     </span>
-                    <span className="text-[10px] text-emerald-600 font-bold">{analysis.presentPercentage}% rate</span>
+                    <span className="text-[10px] text-emerald-600 font-bold">{analysis.presentDays} total present ({analysis.presentPercentage}%)</span>
+                  </>
+                )}
+                {hoveredSegment === "under8" && (
+                  <>
+                    <span className="text-3xl font-black text-orange-600">{analysis.under8HoursDays}</span>
+                    <span className="text-[10px] font-black uppercase text-orange-800 tracking-wider">
+                      Under 8 Hours
+                    </span>
+                    <span className="text-[10px] text-orange-600 font-bold">&lt; 8h Worked</span>
                   </>
                 )}
                 {hoveredSegment === "absent" && (
@@ -849,7 +894,9 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
               <div className="mt-3">
                 <div className="text-2xl font-black text-emerald-950">{analysis.presentDays} Days</div>
                 <div className="text-[11px] text-emerald-700 font-semibold mt-0.5">
-                  {analysis.isCurrentMonthSelected
+                  {analysis.under8HoursDays > 0
+                    ? `${analysis.fullHoursDays} full (≥8h) • ${analysis.under8HoursDays} under 8h`
+                    : analysis.isCurrentMonthSelected
                     ? `${analysis.presentPercentage}% rate on ${analysis.elapsedWorkingDays} duty days so far`
                     : `${analysis.presentPercentage}% working efficiency`}
                 </div>
@@ -1223,6 +1270,11 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                 const isTodayDuty = cell.isCurrentMonth && !isPre && !isHoliday && !isLeave && !isOff && cell.isToday;
                 const isPastDuty = cell.isCurrentMonth && !isPre && !isHoliday && !isLeave && !isOff && cell.isPast;
                 const isAbsentDuty = (isPastDuty || isTodayDuty) && !cell.attendance;
+                const isUnder8Hours = Boolean(
+                  cell.attendance &&
+                  cell.attendance.exitTime &&
+                  Number(cell.attendance.hoursWorked || 0) < 8
+                );
 
                 return (
                   <div
@@ -1234,7 +1286,9 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                         ? "bg-slate-100/50 text-slate-400 border-dashed"
                         : cell.isToday
                         ? cell.attendance
-                          ? "bg-emerald-50/40 ring-1 ring-inset ring-emerald-400"
+                          ? isUnder8Hours
+                            ? "bg-orange-50/60 ring-1 ring-inset ring-orange-400"
+                            : "bg-emerald-50/40 ring-1 ring-inset ring-emerald-400"
                           : "bg-rose-50/40 ring-1 ring-inset ring-rose-300"
                         : isHoliday
                         ? "bg-rose-50/40"
@@ -1246,6 +1300,8 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                         ? "bg-slate-50/50 text-slate-600"
                         : isAbsentDuty
                         ? "bg-red-50/35 hover:bg-red-50/60"
+                        : isUnder8Hours
+                        ? "bg-orange-50/45 hover:bg-orange-50/75"
                         : "bg-white hover:bg-emerald-50/20"
                     }`}
                   >
@@ -1354,21 +1410,47 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
 
                       {isTodayDuty && (
                         cell.attendance ? (
-                          <div className="bg-emerald-50 border border-emerald-300 rounded-lg p-1.5 text-[10px] space-y-1 shadow-2xs ring-2 ring-emerald-500/20">
-                            <div className="flex items-center justify-between font-black text-emerald-900">
+                          <div
+                            className={`rounded-lg p-1.5 text-[10px] space-y-1 shadow-2xs ring-2 border ${
+                              isUnder8Hours
+                                ? "bg-orange-50 border-orange-300 ring-orange-500/20"
+                                : "bg-emerald-50 border-emerald-300 ring-emerald-500/20"
+                            }`}
+                          >
+                            <div
+                              className={`flex items-center justify-between font-black ${
+                                isUnder8Hours ? "text-orange-900" : "text-emerald-900"
+                              }`}
+                            >
                               <span className="flex items-center gap-1">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse"></span>
-                                Present (Today)
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+                                    isUnder8Hours ? "bg-orange-500" : "bg-emerald-600"
+                                  }`}
+                                ></span>
+                                {isUnder8Hours ? "<8h Today" : "Present (Today)"}
                               </span>
-                              <span className="text-[9px] text-emerald-700 font-extrabold bg-emerald-100 px-1 py-0.2 rounded">
+                              <span
+                                className={`text-[9px] font-extrabold px-1 py-0.2 rounded ${
+                                  isUnder8Hours
+                                    ? "text-orange-800 bg-orange-100"
+                                    : "text-emerald-700 bg-emerald-100"
+                                }`}
+                              >
                                 {cell.attendance.exitTime
                                   ? formatDurationLabel(cell.attendance.hoursWorked)
                                   : "eSSL Live"}
                               </span>
                             </div>
-                            <div className="flex items-center justify-between text-[9px] text-emerald-950 font-semibold pt-1 border-t border-emerald-200/60">
+                            <div
+                              className={`flex items-center justify-between text-[9px] font-semibold pt-1 border-t ${
+                                isUnder8Hours
+                                  ? "text-orange-950 border-orange-200/60"
+                                  : "text-emerald-950 border-emerald-200/60"
+                              }`}
+                            >
                               <span className="flex items-center gap-0.5" title="eSSL Check-In Time">
-                                <LogIn className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
+                                <LogIn className={`w-2.5 h-2.5 shrink-0 ${isUnder8Hours ? "text-orange-700" : "text-emerald-700"}`} />
                                 <strong>{cell.attendance.entryTime || "Checked In"}</strong>
                               </span>
                               <span
@@ -1379,7 +1461,7 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                                     : "eSSL Check-Out Time"
                                 }
                               >
-                                <LogOut className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
+                                <LogOut className={`w-2.5 h-2.5 shrink-0 ${isUnder8Hours ? "text-orange-700" : "text-emerald-700"}`} />
                                 <strong>
                                   {cell.attendance.exitTime
                                     ? cell.attendance.isDefaultCheckout
@@ -1410,11 +1492,25 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
 
                       {isPastDuty && (
                         cell.attendance ? (
-                          <div className="bg-emerald-50/90 border border-emerald-200/90 rounded-lg p-1.5 text-[10px] space-y-1 shadow-2xs">
-                            <div className="flex items-center justify-between font-black text-emerald-900">
-                              <span className="flex items-center gap-1">
-                                <CheckCircle className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
-                                {cell.attendance.effectiveStatus === "HALF_DAY" ? "Half Day (-0.5 Leave)" : "Present"}
+                          <div
+                            className={`rounded-lg p-1.5 text-[10px] space-y-1 shadow-2xs border ${
+                              isUnder8Hours
+                                ? "bg-orange-50/95 border-orange-300"
+                                : "bg-emerald-50/90 border-emerald-200/90"
+                            }`}
+                          >
+                            <div
+                              className={`flex items-center justify-between font-black ${
+                                isUnder8Hours ? "text-orange-900" : "text-emerald-900"
+                              }`}
+                            >
+                              <span className="flex items-center gap-1 truncate">
+                                <CheckCircle className={`w-2.5 h-2.5 shrink-0 ${isUnder8Hours ? "text-orange-600" : "text-emerald-600"}`} />
+                                {cell.attendance.effectiveStatus === "HALF_DAY"
+                                  ? "Half Day (<8h)"
+                                  : isUnder8Hours
+                                  ? "< 8 Hrs Work"
+                                  : "Present"}
                               </span>
                               <span
                                 title={
@@ -1422,14 +1518,24 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                                     ? "Calculated using default 06:30 PM checkout"
                                     : "Total hours worked"
                                 }
-                                className="text-[9px] text-emerald-700 font-extrabold bg-emerald-100/90 px-1 py-0.2 rounded"
+                                className={`text-[9px] font-extrabold px-1 py-0.2 rounded shrink-0 ${
+                                  isUnder8Hours
+                                    ? "text-orange-800 bg-orange-100"
+                                    : "text-emerald-700 bg-emerald-100/90"
+                                }`}
                               >
                                 {formatDurationLabel(cell.attendance.hoursWorked)}
                               </span>
                             </div>
-                            <div className="flex items-center justify-between text-[9px] text-emerald-950 font-semibold pt-1 border-t border-emerald-200/60">
+                            <div
+                              className={`flex items-center justify-between text-[9px] font-semibold pt-1 border-t ${
+                                isUnder8Hours
+                                  ? "text-orange-950 border-orange-200/70"
+                                  : "text-emerald-950 border-emerald-200/60"
+                              }`}
+                            >
                               <span className="flex items-center gap-0.5" title="eSSL Check-In Time">
-                                <LogIn className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
+                                <LogIn className={`w-2.5 h-2.5 shrink-0 ${isUnder8Hours ? "text-orange-700" : "text-emerald-700"}`} />
                                 <strong>{cell.attendance.entryTime || "N/A"}</strong>
                               </span>
                               <span
@@ -1440,7 +1546,7 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                                     : "eSSL Check-Out Time"
                                 }
                               >
-                                <LogOut className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
+                                <LogOut className={`w-2.5 h-2.5 shrink-0 ${isUnder8Hours ? "text-orange-700" : "text-emerald-700"}`} />
                                 <strong>
                                   {cell.attendance.isDefaultCheckout
                                     ? `${cell.attendance.exitTime}*`
@@ -1561,7 +1667,11 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
             <span className="font-semibold text-slate-800">Status Legend:</span>
             <div className="flex items-center gap-1.5">
               <span className="w-3 h-3 rounded-full bg-emerald-500" />
-              <span className="font-semibold text-emerald-800">Present (eSSL Check-In • 6:30 PM* Default Out if missed)</span>
+              <span className="font-semibold text-emerald-800">Present (&ge;8 Hrs • 6:30 PM* Default Out if missed)</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded-full bg-orange-500" />
+              <span className="font-semibold text-orange-800">Less Than 8 Hours Worked (&lt;8h)</span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="w-3 h-3 rounded-full bg-red-500" />

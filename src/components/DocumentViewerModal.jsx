@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { X, Download, FileText, ExternalLink } from "lucide-react";
+import { useBackHandler } from "@/lib/mobileBackHistory";
 
 function dataUrlToBlobUrl(dataUrl) {
   if (!dataUrl || typeof dataUrl !== "string") return { url: null, mime: "" };
@@ -36,20 +37,23 @@ function dataUrlToBlobUrl(dataUrl) {
 
 export default function DocumentViewerModal({ doc, onClose }) {
   const [previewInfo, setPreviewInfo] = useState({ url: null, mime: "" });
+  const rawDocUrl = doc?.url || doc?.data || "";
+
+  useBackHandler(Boolean(doc), () => onClose?.());
 
   useEffect(() => {
-    if (!doc?.url) {
+    if (!rawDocUrl) {
       setPreviewInfo({ url: null, mime: "" });
       return;
     }
-    const res = dataUrlToBlobUrl(doc.url);
+    const res = dataUrlToBlobUrl(rawDocUrl);
     setPreviewInfo(res);
     return () => {
       if (res.isObjectUrl && res.url) {
         URL.revokeObjectURL(res.url);
       }
     };
-  }, [doc]);
+  }, [rawDocUrl]);
 
   if (!doc) return null;
 
@@ -90,7 +94,7 @@ export default function DocumentViewerModal({ doc, onClose }) {
               </a>
             )}
             <a
-              href={doc.url}
+              href={rawDocUrl}
               download={doc.name || "document"}
               className="px-3 py-1.5 text-xs font-bold text-white bg-rose-800 hover:bg-rose-900 rounded-xl flex items-center gap-1.5 transition shadow-2xs"
             >
@@ -133,7 +137,7 @@ export default function DocumentViewerModal({ doc, onClose }) {
                 File: <span className="font-semibold text-slate-700">{doc.name}</span>. Please click Download to inspect it locally.
               </p>
               <a
-                href={doc.url}
+                href={rawDocUrl}
                 download={doc.name || "document"}
                 className="inline-flex items-center gap-1.5 px-4 py-2 bg-rose-800 hover:bg-rose-900 text-white text-xs font-bold rounded-xl transition"
               >
