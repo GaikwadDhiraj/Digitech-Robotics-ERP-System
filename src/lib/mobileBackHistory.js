@@ -6,6 +6,11 @@ let layerSeq = 0;
 const backStack = [];
 let popListenerAttached = false;
 let suppressNextPopCount = 0;
+let suppressCleanupUntil = 0;
+
+export function suppressBackHistoryCleanupForNavigation(ms = 600) {
+  suppressCleanupUntil = Date.now() + ms;
+}
 
 function handleWindowPopState() {
   if (suppressNextPopCount > 0) {
@@ -18,9 +23,28 @@ function handleWindowPopState() {
   }
 }
 
+function handleDocumentLinkClick(e) {
+  try {
+    const anchor = e.target?.closest?.("a[href]");
+    if (!anchor) return;
+    const href = anchor.getAttribute("href");
+    if (!href || href.startsWith("#") || anchor.target === "_blank") return;
+    const url = new URL(href, window.location.origin);
+    if (
+      url.origin === window.location.origin &&
+      url.pathname + url.search !== window.location.pathname + window.location.search
+    ) {
+      suppressBackHistoryCleanupForNavigation();
+    }
+  } catch {
+    // Ignore malformed hrefs
+  }
+}
+
 function ensurePopListener() {
   if (typeof window === "undefined" || popListenerAttached) return;
   window.addEventListener("popstate", handleWindowPopState);
+  document.addEventListener("click", handleDocumentLinkClick, true);
   popListenerAttached = true;
 }
 
@@ -44,6 +68,7 @@ export function useBackHandler(isOpen, onClose) {
 
     ensurePopListener();
     const id = `erp-layer-${++layerSeq}`;
+    const registeredPath = window.location.pathname;
     backStack.push({
       id,
       close: () => onCloseRef.current?.(),
@@ -63,7 +88,10 @@ export function useBackHandler(isOpen, onClose) {
       const idx = backStack.findIndex((item) => item.id === id);
       if (idx !== -1) {
         backStack.splice(idx, 1);
-        if (window.history.state?.__erpBackLayer === id) {
+        const isNavigating =
+          Date.now() < suppressCleanupUntil ||
+          window.location.pathname !== registeredPath;
+        if (!isNavigating && window.history.state?.__erpBackLayer === id) {
           suppressNextPopCount++;
           try {
             window.history.back();

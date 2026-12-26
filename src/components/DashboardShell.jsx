@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Header from "./Header";
 import Sidebar from "./Sidebar";
 import AccessDenied from "./AccessDenied";
@@ -15,6 +15,10 @@ export default function DashboardShell({ children }) {
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
   useBackHandler(isMobileNavOpen, () => setIsMobileNavOpen(false));
+
+  useEffect(() => {
+    setIsMobileNavOpen(false);
+  }, [pathname]);
 
   if (isLoading) {
     return (

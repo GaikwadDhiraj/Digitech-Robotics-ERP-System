@@ -4,6 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
+import { suppressBackHistoryCleanupForNavigation } from "@/lib/mobileBackHistory";
 import {
   LayoutDashboard,
   Users,
@@ -80,8 +81,40 @@ export default function Sidebar({ isMobileOpen = false, onCloseMobile }) {
   const permittedAdminNav = adminNav.filter((item) => canAccessRoute(item.href));
   const navItems = isAdmin ? permittedAdminNav : employeeNav;
 
+  const renderNavLink = (item, keyPrefix = "", defaultIconClass = "text-slate-400 group-hover:text-slate-200") => {
+    const Icon = item.icon;
+    const isActive = pathname === item.href;
+    return (
+      <Link
+        key={`${keyPrefix}${item.href}`}
+        href={item.href}
+        onClick={() => {
+          if (pathname !== item.href) {
+            suppressBackHistoryCleanupForNavigation();
+          }
+          onCloseMobile?.();
+        }}
+        className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all group touch-manipulation ${
+          isActive
+            ? "bg-linear-to-r from-rose-900 via-rose-800 to-rose-900 text-white shadow-md shadow-rose-950/40 font-bold border border-rose-700/50"
+            : "text-slate-300 hover:bg-slate-900 hover:text-white active:bg-slate-800"
+        }`}
+      >
+        <div className="flex items-center gap-3">
+          <Icon className={`w-4 h-4 transition ${isActive ? "text-rose-300" : defaultIconClass}`} />
+          <span>{item.title}</span>
+        </div>
+        <ChevronRight
+          className={`w-3.5 h-3.5 transition-transform ${
+            isActive ? "rotate-90 text-rose-300" : "text-slate-600 group-hover:translate-x-0.5"
+          }`}
+        />
+      </Link>
+    );
+  };
+
   const content = (
-    <div className="flex flex-col h-full bg-slate-950 text-slate-300 w-64 md:w-64 border-r border-slate-900 overflow-y-auto">
+    <div className="flex flex-col h-full max-h-dvh bg-slate-950 text-slate-300 w-64 md:w-64 border-r border-slate-900 overflow-y-auto overscroll-contain touch-pan-y">
       {/* Mobile Drawer Header with Close Button */}
       <div className="md:hidden p-4 border-b border-slate-900 flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -130,36 +163,7 @@ export default function Sidebar({ isMobileOpen = false, onCloseMobile }) {
         <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-3 mb-2">
           Navigation
         </div>
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const isActive = pathname === item.href;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={() => onCloseMobile?.()}
-              className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all group ${
-                isActive
-                  ? "bg-linear-to-r from-rose-900 via-rose-800 to-rose-900 text-white shadow-md shadow-rose-950/40 font-bold border border-rose-700/50"
-                  : "text-slate-300 hover:bg-slate-900 hover:text-white"
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <Icon
-                  className={`w-4 h-4 transition ${
-                    isActive ? "text-rose-300" : "text-slate-400 group-hover:text-slate-200"
-                  }`}
-                />
-                <span>{item.title}</span>
-              </div>
-              <ChevronRight
-                className={`w-3.5 h-3.5 transition-transform ${
-                  isActive ? "rotate-90 text-rose-300" : "text-slate-600 group-hover:translate-x-0.5"
-                }`}
-              />
-            </Link>
-          );
-        })}
+        {navItems.map((item) => renderNavLink(item))}
 
         {/* Delegated Employee Extra Granted Sidebar Access */}
         {!isAdmin && hasAdminAccess && permittedAdminNav.length > 0 && (
@@ -168,36 +172,9 @@ export default function Sidebar({ isMobileOpen = false, onCloseMobile }) {
               <Shield className="w-3 h-3" />
               <span>Granted Access</span>
             </div>
-            {permittedAdminNav.map((item) => {
-              const Icon = item.icon;
-              const isActive = pathname === item.href;
-              return (
-                <Link
-                  key={`granted-${item.href}`}
-                  href={item.href}
-                  onClick={() => onCloseMobile?.()}
-                  className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all group ${
-                    isActive
-                      ? "bg-linear-to-r from-rose-900 via-rose-800 to-rose-900 text-white shadow-md shadow-rose-950/40 font-bold border border-rose-700/50"
-                      : "text-slate-300 hover:bg-slate-900 hover:text-white"
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <Icon
-                      className={`w-4 h-4 transition ${
-                        isActive ? "text-rose-300" : "text-rose-400/80 group-hover:text-rose-300"
-                      }`}
-                    />
-                    <span>{item.title}</span>
-                  </div>
-                  <ChevronRight
-                    className={`w-3.5 h-3.5 transition-transform ${
-                      isActive ? "rotate-90 text-rose-300" : "text-slate-600 group-hover:translate-x-0.5"
-                    }`}
-                  />
-                </Link>
-              );
-            })}
+            {permittedAdminNav.map((item) =>
+              renderNavLink(item, "granted-", "text-rose-400/80 group-hover:text-rose-300")
+            )}
           </div>
         )}
 
@@ -207,36 +184,7 @@ export default function Sidebar({ isMobileOpen = false, onCloseMobile }) {
             <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider px-3 mb-2">
               My Self-Service
             </div>
-            {employeeNav.map((item) => {
-              const Icon = item.icon;
-              const isActive = pathname === item.href;
-              return (
-                <Link
-                  key={`emp-${item.href}`}
-                  href={item.href}
-                  onClick={() => onCloseMobile?.()}
-                  className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all group ${
-                    isActive
-                      ? "bg-linear-to-r from-rose-900 via-rose-800 to-rose-900 text-white shadow-md shadow-rose-950/40 font-bold border border-rose-700/50"
-                      : "text-slate-300 hover:bg-slate-900 hover:text-white"
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <Icon
-                      className={`w-4 h-4 transition ${
-                        isActive ? "text-rose-300" : "text-slate-400 group-hover:text-slate-200"
-                      }`}
-                    />
-                    <span>{item.title}</span>
-                  </div>
-                  <ChevronRight
-                    className={`w-3.5 h-3.5 transition-transform ${
-                      isActive ? "rotate-90 text-rose-300" : "text-slate-600 group-hover:translate-x-0.5"
-                    }`}
-                  />
-                </Link>
-              );
-            })}
+            {employeeNav.map((item) => renderNavLink(item, "emp-"))}
           </div>
         )}
       </nav>
@@ -266,16 +214,17 @@ export default function Sidebar({ isMobileOpen = false, onCloseMobile }) {
       {/* Mobile Drawer Backdrop */}
       {isMobileOpen && (
         <div
-          className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs z-50 md:hidden animate-in fade-in duration-200"
+          className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs z-[55] md:hidden"
           onClick={onCloseMobile}
         />
       )}
 
       {/* Mobile Slide-over Drawer */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 transition-transform duration-300 ease-in-out md:hidden shadow-2xl ${
-          isMobileOpen ? "translate-x-0" : "-translate-x-full"
+        className={`fixed inset-y-0 left-0 z-[60] transition-transform duration-300 ease-in-out md:hidden shadow-2xl ${
+          isMobileOpen ? "translate-x-0 pointer-events-auto" : "-translate-x-full pointer-events-none"
         }`}
+        aria-hidden={!isMobileOpen}
       >
         {content}
       </aside>
