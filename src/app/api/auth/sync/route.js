@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { currentUser } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/prisma";
+import { dataStore, getCurrentIstYear } from "@/lib/dataStore";
 
 async function withRetry(fn, retries = 3, delayMs = 1500) {
   for (let i = 0; i < retries; i++) {
@@ -13,30 +14,10 @@ async function withRetry(fn, retries = 3, delayMs = 1500) {
   }
 }
 
-// Helper to seed annual leave balances for any user in DB
+// Helper to seed/renew annual leave balances & preserve 60-day Comp Off for current year
 async function ensureLeaveBalances(userId) {
   try {
-    const policies = await prisma.leaveTypePolicy.findMany({ where: { isActive: true } }).catch(() => []);
-    for (const pol of policies) {
-      await prisma.leaveBalance.upsert({
-        where: {
-          userId_year_leaveType: {
-            userId,
-            year: 2026,
-            leaveType: pol.name,
-          },
-        },
-        update: {},
-        create: {
-          userId,
-          year: 2026,
-          leaveType: pol.name,
-          allocatedDays: pol.defaultDaysPerYear,
-          usedDays: 0,
-          remainingDays: pol.defaultDaysPerYear,
-        },
-      }).catch(() => {});
-    }
+    await dataStore.getEmployeeBalances(userId, getCurrentIstYear());
   } catch (e) {
     // Non-blocking
   }

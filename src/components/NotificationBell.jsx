@@ -17,6 +17,7 @@ import {
   Sparkles,
   ExternalLink,
   Cake,
+  AlertTriangle,
 } from "lucide-react";
 
 function urlBase64ToUint8Array(base64String) {
@@ -372,6 +373,31 @@ export default function NotificationBell() {
         return {
           icon: <Cake className="w-4 h-4 text-pink-600" />,
           bg: "bg-pink-50 border-pink-200",
+        };
+      case "LATE_WARNING":
+        return {
+          icon: <AlertTriangle className="w-4 h-4 text-amber-600" />,
+          bg: "bg-amber-50 border-amber-200",
+        };
+      case "LATE_ABSENT":
+        return {
+          icon: <XCircle className="w-4 h-4 text-rose-700" />,
+          bg: "bg-rose-50 border-rose-300",
+        };
+      case "OFFICE_WORK_SUBMITTED":
+        return {
+          icon: <Clock className="w-4 h-4 text-indigo-600" />,
+          bg: "bg-indigo-50 border-indigo-200",
+        };
+      case "OFFICE_WORK_APPROVED":
+        return {
+          icon: <CheckCircle className="w-4 h-4 text-emerald-600" />,
+          bg: "bg-emerald-50 border-emerald-200",
+        };
+      case "OFFICE_WORK_REJECTED":
+        return {
+          icon: <XCircle className="w-4 h-4 text-rose-600" />,
+          bg: "bg-rose-50 border-rose-200",
         };
       default:
         return {

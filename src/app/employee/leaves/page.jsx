@@ -38,6 +38,7 @@ export default function EmployeeLeavePage() {
 
   const [leaves, setLeaves] = useState([]);
   const [balances, setBalances] = useState([]);
+  const [activeYear, setActiveYear] = useState(2026);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [notification, setNotification] = useState({ type: "", message: "" });
@@ -85,9 +86,11 @@ export default function EmployeeLeavePage() {
     if (!currentUser?.id) return;
     try {
       setLoading(true);
+      const curYear = new Date().getFullYear();
+      setActiveYear(curYear);
       const [leavesRes, balancesRes] = await Promise.all([
         fetch(`/api/leaves?userId=${currentUser.id}`),
-        fetch(`/api/leave-balances?userId=${currentUser.id}&year=2026`),
+        fetch(`/api/leave-balances?userId=${currentUser.id}&year=${curYear}`),
       ]);
 
       const leavesData = await leavesRes.json();
@@ -408,9 +411,9 @@ export default function EmployeeLeavePage() {
           <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-indigo-600" />
-              <h3 className="font-bold text-sm text-slate-900">Your Annual Leave Balances (1 Jan - 31 Dec 2026)</h3>
+              <h3 className="font-bold text-sm text-slate-900">Your Annual Leave Balances (1 Jan - 31 Dec {activeYear})</h3>
             </div>
-            <span className="text-[11px] font-medium text-slate-400">Assigned automatically by Admin</span>
+            <span className="text-[11px] font-medium text-slate-400">Auto-renews each Jan 1 (Comp Off: 60-day / 2-mo validity)</span>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">

@@ -34,14 +34,60 @@ export function getIstDateTimeParts(dateInput = new Date()) {
 
 export function parseEntryTimeMinutes(entryTime) {
   if (!entryTime || typeof entryTime !== "string") return null;
-  const m = entryTime.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
-  if (!m) return null;
-  let hour = parseInt(m[1], 10);
-  const minute = parseInt(m[2], 10);
-  const mer = m[3].toUpperCase();
-  if (mer === "AM" && hour === 12) hour = 0;
-  if (mer === "PM" && hour !== 12) hour += 12;
-  return hour * 60 + minute;
+  const trimmed = entryTime.trim();
+  const m12 = trimmed.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (m12) {
+    let hour = parseInt(m12[1], 10);
+    const minute = parseInt(m12[2], 10);
+    const mer = m12[3].toUpperCase();
+    if (mer === "AM" && hour === 12) hour = 0;
+    if (mer === "PM" && hour !== 12) hour += 12;
+    return hour * 60 + minute;
+  }
+  const m24 = trimmed.match(/^(\d{1,2}):(\d{2})$/);
+  if (m24) {
+    const hour = parseInt(m24[1], 10) % 24;
+    const minute = parseInt(m24[2], 10);
+    return hour * 60 + minute;
+  }
+  return null;
+}
+
+export function formatMinutes12h(totalMinutes) {
+  const minsNorm = ((Math.round(Number(totalMinutes) || 0) % 1440) + 1440) % 1440;
+  const hour24 = Math.floor(minsNorm / 60);
+  const minute = minsNorm % 60;
+  const mer = hour24 >= 12 ? "PM" : "AM";
+  let hour12 = hour24 % 12;
+  if (hour12 === 0) hour12 = 12;
+  return `${String(hour12).padStart(2, "0")}:${String(minute).padStart(2, "0")} ${mer}`;
+}
+
+export function computeSlotCutoffLabel(startTime, graceMinutes = 15) {
+  const startMins = parseEntryTimeMinutes(startTime);
+  if (startMins === null) return startTime || "";
+  return formatMinutes12h(startMins + (Number(graceMinutes) || 0));
+}
+
+export function isWeeklyOffForRule(dateString, offRule = "SUNDAY") {
+  if (!dateString || typeof dateString !== "string") return false;
+  const parts = dateString.split("T")[0].split("-");
+  if (parts.length !== 3) return false;
+  const y = parseInt(parts[0], 10);
+  const m = parseInt(parts[1], 10);
+  const d = parseInt(parts[2], 10);
+  if (!y || !m || !d) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const dayOfWeek = dt.getUTCDay(); // 0 = Sun, 6 = Sat
+
+  if (offRule === "SATURDAY_SUNDAY") {
+    return dayOfWeek === 0 || dayOfWeek === 6;
+  }
+  if (offRule === "SUNDAY_ALT_SATURDAY") {
+    const satOcc = Math.ceil(d / 7);
+    return dayOfWeek === 0 || (dayOfWeek === 6 && (satOcc === 2 || satOcc === 4));
+  }
+  return dayOfWeek === 0;
 }
 
 /**

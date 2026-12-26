@@ -2,8 +2,8 @@
 
 import React, { useState, useMemo } from "react";
 import { Download, X, CalendarDays, FileSpreadsheet, CheckCircle, AlertCircle } from "lucide-react";
-import { DEFAULT_LOCATION_NAME, normalizeLocationName } from "@/lib/permissions";
-import { resolveAttendanceDisplay } from "@/lib/attendanceUtils";
+import { DEFAULT_LOCATION_NAME, normalizeLocationName, isSuperAdminRole } from "@/lib/permissions";
+import { resolveAttendanceDisplay, isWeeklyOffForRule } from "@/lib/attendanceUtils";
 
 const MONTHS = [
   { value: 0, label: "January", short: "Jan" },
@@ -75,6 +75,7 @@ export default function AttendanceCsvExportModal({
 
   const targetEmployees = useMemo(() => {
     return employees.filter((emp) => {
+      if (isSuperAdminRole(emp.role)) return false;
       if (!includeInactive && emp.status !== "ACTIVE") return false;
       if (selectedLocation !== "ALL") {
         if (normalizeLocationName(emp.location).toLowerCase() !== selectedLocation.trim().toLowerCase()) {
@@ -198,19 +199,9 @@ export default function AttendanceCsvExportModal({
         const dayCells = [];
 
         for (let day = 1; day <= daysInMonth; day++) {
-          const dateObj = new Date(selectedYear, selectedMonth, day);
-          const dayOfWeek = dateObj.getDay();
           const dateString = `${selectedYear}-${String(selectedMonth + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-
-          let isWeeklyOff = false;
-          if (offRule === "SATURDAY_SUNDAY") {
-            isWeeklyOff = dayOfWeek === 0 || dayOfWeek === 6;
-          } else if (offRule === "SUNDAY_ALT_SATURDAY") {
-            const satOcc = Math.ceil(day / 7);
-            isWeeklyOff = dayOfWeek === 0 || (dayOfWeek === 6 && (satOcc === 2 || satOcc === 4));
-          } else {
-            isWeeklyOff = dayOfWeek === 0;
-          }
+          const empOffRule = emp.weeklyOffDay || offRule;
+          const isWeeklyOff = isWeeklyOffForRule(dateString, empOffRule);
 
           const isPreJoining = joinDateStr ? dateString < joinDateStr : false;
           const isFuture = dateString > todayString;
@@ -271,8 +262,20 @@ export default function AttendanceCsvExportModal({
             dayCells.push("Scheduled");
           } else if (att) {
             elapsedWorkingDays++;
-            presentDays++;
-            dayCells.push(`P (${punchLabel})`);
+            const isLateAbsent =
+              Boolean(att.isLateAbsent) && att.officeWorkStatus !== "APPROVED";
+            if (isLateAbsent) {
+              absentDays++;
+              dayCells.push(`A (3rd Late Punch: ${punchLabel})`);
+            } else {
+              presentDays++;
+              const lateTag = att.isLate
+                ? ` [Late #${att.lateCountInMonth || 1}]`
+                : att.officeWorkStatus === "APPROVED"
+                ? " [Office Work]"
+                : "";
+              dayCells.push(`P (${punchLabel}${lateTag})`);
+            }
           } else {
             elapsedWorkingDays++;
             absentDays++;

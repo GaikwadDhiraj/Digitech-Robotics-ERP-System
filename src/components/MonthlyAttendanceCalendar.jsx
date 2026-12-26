@@ -23,8 +23,14 @@ import {
   LogOut,
   Award,
   Loader2,
+  AlertTriangle,
 } from "lucide-react";
-import { resolveAttendanceDisplay, formatDurationLabel } from "@/lib/attendanceUtils";
+import {
+  resolveAttendanceDisplay,
+  formatDurationLabel,
+  computeSlotCutoffLabel,
+  isWeeklyOffForRule,
+} from "@/lib/attendanceUtils";
 import { useBackHandler } from "@/lib/mobileBackHistory";
 
 const MONTHS = [
@@ -126,8 +132,12 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
 
   // Comp Off Claim Modal State (Employee view only)
   const [isCompOffModalOpen, setIsCompOffModalOpen] = useState(false);
+  const [officeWorkModal, setOfficeWorkModal] = useState(null); // { date, entryTime, lateMinutes, lateCountInMonth }
+  const [officeWorkReason, setOfficeWorkReason] = useState("");
+  const [submittingOfficeWork, setSubmittingOfficeWork] = useState(false);
   useBackHandler(Boolean(isAdminView && onClose && targetUser), () => onClose?.());
   useBackHandler(isCompOffModalOpen, () => setIsCompOffModalOpen(false));
+  useBackHandler(Boolean(officeWorkModal), () => setOfficeWorkModal(null));
   const [compOffForm, setCompOffForm] = useState({
     date: "",
     entryTime: "09:30 AM",
@@ -263,21 +273,9 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
     }
 
     for (let day = 1; day <= daysInMonth; day++) {
-      const dateObj = new Date(selectedYear, selectedMonth, day);
-      const dayOfWeek = dateObj.getDay();
-
-      let isWeeklyOff = false;
-      const offRule = calendarSetting?.weeklyOffDay || "SUNDAY";
-      if (offRule === "SATURDAY_SUNDAY") {
-        isWeeklyOff = dayOfWeek === 0 || dayOfWeek === 6;
-      } else if (offRule === "SUNDAY_ALT_SATURDAY") {
-        const satOccurrence = Math.ceil(day / 7);
-        isWeeklyOff = dayOfWeek === 0 || (dayOfWeek === 6 && (satOccurrence === 2 || satOccurrence === 4));
-      } else {
-        isWeeklyOff = dayOfWeek === 0;
-      }
-
       const dateString = `${selectedYear}-${String(selectedMonth + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const offRule = calendarSetting?.weeklyOffDay || "SUNDAY";
+      const isWeeklyOff = isWeeklyOffForRule(dateString, offRule);
       const isPreJoining = joinDateStr ? dateString < joinDateStr : false;
       const isJoiningDay = joinDateStr ? dateString === joinDateStr : false;
 
@@ -288,6 +286,10 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
       const holiday = holidays.find((h) => h.date === dateString);
       const isWorkingDayOverride = holiday && holiday.isWorkingDay;
       const isWeekend = !isPreJoining && isWeeklyOff && !isWorkingDayOverride;
+      const requiredHours =
+        holiday?.requiredHours && Number(holiday.requiredHours) > 0
+          ? Number(holiday.requiredHours)
+          : 8;
 
       const leave = !isPreJoining
         ? leaves.find((l) => {
@@ -325,6 +327,7 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
         isPast,
         holiday: isWorkingDayOverride || isPreJoining ? null : holiday,
         holidayOverride: holiday,
+        requiredHours,
         leave,
         compOff,
         attendance,
@@ -347,6 +350,51 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
 
     return days;
   }, [selectedYear, selectedMonth, holidays, leaves, compOffs, attendanceRecords, calendarSetting, joinDateStr, systemToday]);
+
+  const openOfficeWorkModal = (att, dateStr) => {
+    if (isAdminView) return;
+    setOfficeWorkModal({
+      date: dateStr,
+      entryTime: att?.entryTime || "",
+      lateMinutes: att?.lateMinutes || 0,
+      lateCountInMonth: att?.lateCountInMonth || 1,
+      expectedStartTime: att?.expectedStartTime || calendarSetting?.shiftSlot?.startTime || "09:15 AM",
+    });
+    setOfficeWorkReason("");
+  };
+
+  const handleSubmitOfficeWork = async (e) => {
+    e.preventDefault();
+    if (!officeWorkModal?.date || !officeWorkReason.trim()) return;
+    setSubmittingOfficeWork(true);
+    setNotification({ type: "", message: "" });
+    try {
+      const res = await fetch("/api/attendance/office-work", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: targetUser.id,
+          date: officeWorkModal.date,
+          reason: officeWorkReason.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setNotification({
+          type: "success",
+          message: "Office Work request submitted! Once Admin approves it, this late punch will be excused.",
+        });
+        setOfficeWorkModal(null);
+        loadData();
+      } else {
+        alert(data.error || "Failed to submit Office Work request.");
+      }
+    } catch {
+      alert("Error submitting Office Work request.");
+    } finally {
+      setSubmittingOfficeWork(false);
+    }
+  };
 
   const openCompOffModal = (dateStr) => {
     if (isAdminView) return;
@@ -438,13 +486,20 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
           remainingWorkingDays++;
         } else if (d.attendance) {
           elapsedWorkingDays++;
-          presentDays++;
-          const isUnder8 =
-            Boolean(d.attendance.exitTime) && Number(d.attendance.hoursWorked || 0) < 8;
-          if (isUnder8) {
-            under8HoursDays++;
+          const isExcusedLateAbsent =
+            d.attendance.isLateAbsent && d.attendance.officeWorkStatus !== "APPROVED";
+          if (isExcusedLateAbsent) {
+            absentDays++;
           } else {
-            fullHoursDays++;
+            presentDays++;
+            const minReq = d.requiredHours || 8;
+            const isUnderTarget =
+              Boolean(d.attendance.exitTime) && Number(d.attendance.hoursWorked || 0) < minReq;
+            if (isUnderTarget) {
+              under8HoursDays++;
+            } else {
+              fullHoursDays++;
+            }
           }
         } else {
           elapsedWorkingDays++;
@@ -526,6 +581,12 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
             {isAdminView && targetUser?.biometricId && (
               <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-teal-50 text-teal-800 border border-teal-200">
                 eTimeTrack: {targetUser.biometricId}
+              </span>
+            )}
+            {calendarSetting?.shiftSlot && (
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                Shift: {calendarSetting.shiftSlot.startTime} - {calendarSetting.shiftSlot.endTime} (Grace till{" "}
+                {computeSlotCutoffLabel(calendarSetting.shiftSlot.startTime, calendarSetting.shiftSlot.graceMinutes ?? 15)})
               </span>
             )}
           </div>
@@ -1269,11 +1330,22 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                 const isFutureWorking = cell.isCurrentMonth && !isPre && !isHoliday && !isLeave && !isOff && cell.isFuture;
                 const isTodayDuty = cell.isCurrentMonth && !isPre && !isHoliday && !isLeave && !isOff && cell.isToday;
                 const isPastDuty = cell.isCurrentMonth && !isPre && !isHoliday && !isLeave && !isOff && cell.isPast;
-                const isAbsentDuty = (isPastDuty || isTodayDuty) && !cell.attendance;
+                const isAbsentDuty =
+                  (isPastDuty || isTodayDuty) &&
+                  (!cell.attendance ||
+                    (cell.attendance.isLateAbsent && cell.attendance.officeWorkStatus !== "APPROVED"));
+                const targetDailyHours = cell.requiredHours || 8;
                 const isUnder8Hours = Boolean(
                   cell.attendance &&
                   cell.attendance.exitTime &&
-                  Number(cell.attendance.hoursWorked || 0) < 8
+                  !(cell.attendance.isLateAbsent && cell.attendance.officeWorkStatus !== "APPROVED") &&
+                  Number(cell.attendance.hoursWorked || 0) < targetDailyHours
+                );
+                const isLateEntry = Boolean(
+                  cell.attendance?.isLate && cell.attendance?.officeWorkStatus !== "APPROVED"
+                );
+                const isLateThirdAbsent = Boolean(
+                  cell.attendance?.isLateAbsent && cell.attendance?.officeWorkStatus !== "APPROVED"
                 );
 
                 return (
@@ -1285,7 +1357,7 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                         : isPre
                         ? "bg-slate-100/50 text-slate-400 border-dashed"
                         : cell.isToday
-                        ? cell.attendance
+                        ? cell.attendance && !isLateThirdAbsent
                           ? isUnder8Hours
                             ? "bg-orange-50/60 ring-1 ring-inset ring-orange-400"
                             : "bg-emerald-50/40 ring-1 ring-inset ring-emerald-400"
@@ -1305,7 +1377,7 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                         : "bg-white hover:bg-emerald-50/20"
                     }`}
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-1">
                       <span
                         className={`text-xs font-bold ${
                           !cell.isCurrentMonth
@@ -1321,6 +1393,15 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                       >
                         {cell.dayNumber}
                       </span>
+
+                      {cell.isCurrentMonth && !isPre && !isHoliday && !isOff && targetDailyHours < 8 && (
+                        <span
+                          className="text-[8px] font-bold text-teal-800 bg-teal-50 border border-teal-200 px-1 py-0.2 rounded"
+                          title={`Admin reduced daily requirement to ${targetDailyHours}h`}
+                        >
+                          Min {targetDailyHours}h
+                        </span>
+                      )}
 
                       {cell.isCurrentMonth && isPre && (
                         <span className="text-[8px] font-bold text-slate-400 bg-slate-200/70 px-1.5 py-0.2 rounded">
@@ -1412,27 +1493,43 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                         cell.attendance ? (
                           <div
                             className={`rounded-lg p-1.5 text-[10px] space-y-1 shadow-2xs ring-2 border ${
-                              isUnder8Hours
+                              isLateThirdAbsent
+                                ? "bg-red-50 border-red-300 ring-red-500/20"
+                                : isUnder8Hours
                                 ? "bg-orange-50 border-orange-300 ring-orange-500/20"
                                 : "bg-emerald-50 border-emerald-300 ring-emerald-500/20"
                             }`}
                           >
                             <div
                               className={`flex items-center justify-between font-black ${
-                                isUnder8Hours ? "text-orange-900" : "text-emerald-900"
+                                isLateThirdAbsent
+                                  ? "text-red-900"
+                                  : isUnder8Hours
+                                  ? "text-orange-900"
+                                  : "text-emerald-900"
                               }`}
                             >
                               <span className="flex items-center gap-1">
                                 <span
                                   className={`w-1.5 h-1.5 rounded-full animate-pulse ${
-                                    isUnder8Hours ? "bg-orange-500" : "bg-emerald-600"
+                                    isLateThirdAbsent
+                                      ? "bg-red-600"
+                                      : isUnder8Hours
+                                      ? "bg-orange-500"
+                                      : "bg-emerald-600"
                                   }`}
                                 ></span>
-                                {isUnder8Hours ? "<8h Today" : "Present (Today)"}
+                                {isLateThirdAbsent
+                                  ? "Absent (3rd Late)"
+                                  : isUnder8Hours
+                                  ? `<${targetDailyHours}h Today`
+                                  : "Present (Today)"}
                               </span>
                               <span
                                 className={`text-[9px] font-extrabold px-1 py-0.2 rounded ${
-                                  isUnder8Hours
+                                  isLateThirdAbsent
+                                    ? "text-red-800 bg-red-100"
+                                    : isUnder8Hours
                                     ? "text-orange-800 bg-orange-100"
                                     : "text-emerald-700 bg-emerald-100"
                                 }`}
@@ -1444,13 +1541,15 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                             </div>
                             <div
                               className={`flex items-center justify-between text-[9px] font-semibold pt-1 border-t ${
-                                isUnder8Hours
+                                isLateThirdAbsent
+                                  ? "text-red-950 border-red-200/70"
+                                  : isUnder8Hours
                                   ? "text-orange-950 border-orange-200/60"
                                   : "text-emerald-950 border-emerald-200/60"
                               }`}
                             >
                               <span className="flex items-center gap-0.5" title="eSSL Check-In Time">
-                                <LogIn className={`w-2.5 h-2.5 shrink-0 ${isUnder8Hours ? "text-orange-700" : "text-emerald-700"}`} />
+                                <LogIn className={`w-2.5 h-2.5 shrink-0 ${isLateThirdAbsent ? "text-red-700" : isUnder8Hours ? "text-orange-700" : "text-emerald-700"}`} />
                                 <strong>{cell.attendance.entryTime || "Checked In"}</strong>
                               </span>
                               <span
@@ -1461,7 +1560,7 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                                     : "eSSL Check-Out Time"
                                 }
                               >
-                                <LogOut className={`w-2.5 h-2.5 shrink-0 ${isUnder8Hours ? "text-orange-700" : "text-emerald-700"}`} />
+                                <LogOut className={`w-2.5 h-2.5 shrink-0 ${isLateThirdAbsent ? "text-red-700" : isUnder8Hours ? "text-orange-700" : "text-emerald-700"}`} />
                                 <strong>
                                   {cell.attendance.exitTime
                                     ? cell.attendance.isDefaultCheckout
@@ -1471,6 +1570,33 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                                 </strong>
                               </span>
                             </div>
+                            {(isLateEntry || cell.attendance.officeWorkStatus) && (
+                              <div className="pt-1 border-t border-black/10 space-y-1">
+                                {isLateEntry && (
+                                  <div className="flex items-center justify-between text-[8px] font-black text-amber-900 bg-amber-100 px-1 py-0.5 rounded">
+                                    <span>Late +{cell.attendance.lateMinutes}m</span>
+                                    <span>({cell.attendance.lateCountInMonth || 1}/3)</span>
+                                  </div>
+                                )}
+                                {cell.attendance.officeWorkStatus === "PENDING" ? (
+                                  <div className="text-[8px] font-bold text-indigo-800 bg-indigo-100 px-1 py-0.5 rounded text-center">
+                                    Office Work Pending
+                                  </div>
+                                ) : cell.attendance.officeWorkStatus === "APPROVED" ? (
+                                  <div className="text-[8px] font-bold text-emerald-800 bg-emerald-100 px-1 py-0.5 rounded text-center">
+                                    Office Work Approved
+                                  </div>
+                                ) : isLateEntry && !isAdminView ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openOfficeWorkModal(cell.attendance, cell.dateString)}
+                                    className="w-full py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[8px] font-bold cursor-pointer transition"
+                                  >
+                                    Request Office Work
+                                  </button>
+                                ) : null}
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <div className="bg-red-50/90 border border-red-200 rounded-lg p-1.5 text-[10px] space-y-1 shadow-2xs">
@@ -1494,22 +1620,34 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                         cell.attendance ? (
                           <div
                             className={`rounded-lg p-1.5 text-[10px] space-y-1 shadow-2xs border ${
-                              isUnder8Hours
+                              isLateThirdAbsent
+                                ? "bg-red-50/95 border-red-300"
+                                : isUnder8Hours
                                 ? "bg-orange-50/95 border-orange-300"
                                 : "bg-emerald-50/90 border-emerald-200/90"
                             }`}
                           >
                             <div
                               className={`flex items-center justify-between font-black ${
-                                isUnder8Hours ? "text-orange-900" : "text-emerald-900"
+                                isLateThirdAbsent
+                                  ? "text-red-900"
+                                  : isUnder8Hours
+                                  ? "text-orange-900"
+                                  : "text-emerald-900"
                               }`}
                             >
                               <span className="flex items-center gap-1 truncate">
-                                <CheckCircle className={`w-2.5 h-2.5 shrink-0 ${isUnder8Hours ? "text-orange-600" : "text-emerald-600"}`} />
-                                {cell.attendance.effectiveStatus === "HALF_DAY"
-                                  ? "Half Day (<8h)"
+                                {isLateThirdAbsent ? (
+                                  <XCircle className="w-2.5 h-2.5 shrink-0 text-red-600" />
+                                ) : (
+                                  <CheckCircle className={`w-2.5 h-2.5 shrink-0 ${isUnder8Hours ? "text-orange-600" : "text-emerald-600"}`} />
+                                )}
+                                {isLateThirdAbsent
+                                  ? "Absent (3rd Late)"
+                                  : cell.attendance.effectiveStatus === "HALF_DAY" && targetDailyHours >= 8
+                                  ? `Half Day (<${targetDailyHours}h)`
                                   : isUnder8Hours
-                                  ? "< 8 Hrs Work"
+                                  ? `< ${targetDailyHours}h Work`
                                   : "Present"}
                               </span>
                               <span
@@ -1519,7 +1657,9 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                                     : "Total hours worked"
                                 }
                                 className={`text-[9px] font-extrabold px-1 py-0.2 rounded shrink-0 ${
-                                  isUnder8Hours
+                                  isLateThirdAbsent
+                                    ? "text-red-800 bg-red-100"
+                                    : isUnder8Hours
                                     ? "text-orange-800 bg-orange-100"
                                     : "text-emerald-700 bg-emerald-100/90"
                                 }`}
@@ -1529,13 +1669,15 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                             </div>
                             <div
                               className={`flex items-center justify-between text-[9px] font-semibold pt-1 border-t ${
-                                isUnder8Hours
+                                isLateThirdAbsent
+                                  ? "text-red-950 border-red-200/70"
+                                  : isUnder8Hours
                                   ? "text-orange-950 border-orange-200/70"
                                   : "text-emerald-950 border-emerald-200/60"
                               }`}
                             >
                               <span className="flex items-center gap-0.5" title="eSSL Check-In Time">
-                                <LogIn className={`w-2.5 h-2.5 shrink-0 ${isUnder8Hours ? "text-orange-700" : "text-emerald-700"}`} />
+                                <LogIn className={`w-2.5 h-2.5 shrink-0 ${isLateThirdAbsent ? "text-red-700" : isUnder8Hours ? "text-orange-700" : "text-emerald-700"}`} />
                                 <strong>{cell.attendance.entryTime || "N/A"}</strong>
                               </span>
                               <span
@@ -1546,7 +1688,7 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                                     : "eSSL Check-Out Time"
                                 }
                               >
-                                <LogOut className={`w-2.5 h-2.5 shrink-0 ${isUnder8Hours ? "text-orange-700" : "text-emerald-700"}`} />
+                                <LogOut className={`w-2.5 h-2.5 shrink-0 ${isLateThirdAbsent ? "text-red-700" : isUnder8Hours ? "text-orange-700" : "text-emerald-700"}`} />
                                 <strong>
                                   {cell.attendance.isDefaultCheckout
                                     ? `${cell.attendance.exitTime}*`
@@ -1554,6 +1696,33 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                                 </strong>
                               </span>
                             </div>
+                            {(isLateEntry || cell.attendance.officeWorkStatus) && (
+                              <div className="pt-1 border-t border-black/10 space-y-1">
+                                {isLateEntry && (
+                                  <div className="flex items-center justify-between text-[8px] font-black text-amber-900 bg-amber-100 px-1 py-0.5 rounded">
+                                    <span>Late +{cell.attendance.lateMinutes}m</span>
+                                    <span>({cell.attendance.lateCountInMonth || 1}/3)</span>
+                                  </div>
+                                )}
+                                {cell.attendance.officeWorkStatus === "PENDING" ? (
+                                  <div className="text-[8px] font-bold text-indigo-800 bg-indigo-100 px-1 py-0.5 rounded text-center">
+                                    Office Work Pending
+                                  </div>
+                                ) : cell.attendance.officeWorkStatus === "APPROVED" ? (
+                                  <div className="text-[8px] font-bold text-emerald-800 bg-emerald-100 px-1 py-0.5 rounded text-center">
+                                    Office Work Approved
+                                  </div>
+                                ) : isLateEntry && !isAdminView ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openOfficeWorkModal(cell.attendance, cell.dateString)}
+                                    className="w-full py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[8px] font-bold cursor-pointer transition"
+                                  >
+                                    Request Office Work
+                                  </button>
+                                ) : null}
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <div className="bg-red-50/95 border border-red-200 rounded-lg p-1.5 text-[10px] space-y-1 shadow-2xs">
@@ -1828,6 +1997,77 @@ export default function MonthlyAttendanceCalendar({ targetUser, isAdminView = fa
                   className="px-5 py-2.5 bg-linear-to-r from-rose-800 to-rose-900 hover:from-rose-700 hover:to-rose-800 text-white font-bold text-xs rounded-xl shadow-xs transition disabled:opacity-60 cursor-pointer"
                 >
                   {submittingCompOff ? "Submitting..." : "Submit Claim for Sanction"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Request Office Work Waiver for Late Check-In */}
+      {officeWorkModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-linear-to-r from-indigo-950 via-slate-900 to-indigo-950 text-white">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 rounded-xl">
+                  <Briefcase className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-base text-white">Request Office Work Exception</h3>
+                  <p className="text-xs text-indigo-200">
+                    Excuse late biometric check-in ({officeWorkModal.date})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOfficeWorkModal(null)}
+                className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitOfficeWork} className="p-6 space-y-4">
+              <div className="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-950 text-xs space-y-1">
+                <div>
+                  <strong>Punch-In:</strong> {officeWorkModal.entryTime} (Expected:{" "}
+                  {officeWorkModal.expectedStartTime}, Late #{officeWorkModal.lateCountInMonth}/3)
+                </div>
+                <p className="text-[11px] text-indigo-700">
+                  Once approved by Admin, this late check-in will be removed from your monthly late count (and any 3rd-late Absent penalty will be lifted).
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Official / Office Work Reason <span className="text-rose-500">*</span>
+                </label>
+                <textarea
+                  rows="3"
+                  required
+                  value={officeWorkReason}
+                  onChange={(e) => setOfficeWorkReason(e.target.value)}
+                  placeholder="e.g. Morning client site visit, vendor pickup before reaching office..."
+                  className="w-full text-xs bg-white border border-slate-200 rounded-xl p-3 text-slate-900 focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setOfficeWorkModal(null)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingOfficeWork}
+                  className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-xs transition disabled:opacity-60 cursor-pointer"
+                >
+                  {submittingOfficeWork ? "Submitting..." : "Submit Office Work Request"}
                 </button>
               </div>
             </form>

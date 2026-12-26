@@ -5,6 +5,8 @@ import DashboardShell from "@/components/DashboardShell";
 import Pagination from "@/components/Pagination";
 import DocumentViewerModal from "@/components/DocumentViewerModal";
 import { useBackHandler } from "@/lib/mobileBackHistory";
+import { computeSlotCutoffLabel } from "@/lib/attendanceUtils";
+import { isSuperAdminRole } from "@/lib/permissions";
 import { useAuth } from "@/context/AuthContext";
 import {
   CalendarCheck,
@@ -45,10 +47,12 @@ import {
   Camera,
   Eye,
   Download,
+  AlertTriangle,
+  Users,
 } from "lucide-react";
 
 export default function AdminLeaveSanctionsPage() {
-  const { currentUser, employees, can, canAccessEmployee } = useAuth();
+  const { currentUser, employees, isSuperAdmin, refreshUsers, can, canAccessEmployee } = useAuth();
   const canViewLeavesTab = can("leaves_view") || can("leaves_approve");
   const canApproveLeaves = can("leaves_approve");
   const canManagePolicies = can("policies_manage");
@@ -62,8 +66,17 @@ export default function AdminLeaveSanctionsPage() {
     defaultStartTime: "09:15 AM",
     defaultEndTime: "06:30 PM",
   });
-  const [calendarMonth, setCalendarMonth] = useState(11); // 11 = December 2026
+  const [calendarMonth, setCalendarMonth] = useState(11);
   const [calendarYear, setCalendarYear] = useState(2026);
+  const [calendarYearOptions, setCalendarYearOptions] = useState([2025, 2026, 2027]);
+
+  useEffect(() => {
+    const now = new Date();
+    const curY = now.getFullYear();
+    setCalendarMonth(now.getMonth());
+    setCalendarYear(curY);
+    setCalendarYearOptions([curY - 1, curY, curY + 1]);
+  }, []);
 
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("PENDING");
@@ -111,6 +124,40 @@ export default function AdminLeaveSanctionsPage() {
   const [notification, setNotification] = useState({ type: "", message: "" });
   const [viewingDocument, setViewingDocument] = useState(null);
 
+  // Late Punch Office Work Review State
+  const [officeWorkRequests, setOfficeWorkRequests] = useState([]);
+  const [officeWorkFilter, setOfficeWorkFilter] = useState("PENDING");
+  const [selectedOfficeWork, setSelectedOfficeWork] = useState(null);
+  const [officeWorkNotes, setOfficeWorkNotes] = useState("");
+  const [officeWorkActionLoading, setOfficeWorkActionLoading] = useState(false);
+
+  // Reduced Daily Hours Modal (Inside Calendar tab)
+  const [reducedHoursModal, setReducedHoursModal] = useState(null);
+  const [savingReducedHours, setSavingReducedHours] = useState(false);
+
+  // Super Admin Settings Tab: Biometric Shift Slots & Per-Employee Weekly Off
+  const [biometricSlots, setBiometricSlots] = useState([]);
+  const [isSlotModalOpen, setIsSlotModalOpen] = useState(false);
+  const [editingSlot, setEditingSlot] = useState(null);
+  const [slotForm, setSlotForm] = useState({
+    name: "",
+    startTime: "10:00 AM",
+    endTime: "06:00 PM",
+    graceMinutes: 15,
+    isDefault: false,
+  });
+  const [savingSlot, setSavingSlot] = useState(false);
+
+  const [assigningSlot, setAssigningSlot] = useState(null);
+  const [slotSelectedUserIds, setSlotSelectedUserIds] = useState([]);
+  const [slotEmpSearch, setSlotEmpSearch] = useState("");
+  const [savingSlotAssign, setSavingSlotAssign] = useState(false);
+
+  const [weeklyOffTargetRule, setWeeklyOffTargetRule] = useState("SUNDAY");
+  const [weeklyOffUserIds, setWeeklyOffUserIds] = useState([]);
+  const [weeklyOffSearch, setWeeklyOffSearch] = useState("");
+  const [savingWeeklyOff, setSavingWeeklyOff] = useState(false);
+
   useEffect(() => {
     if (!canViewLeavesTab && canManagePolicies && activeTab === "requests") {
       setActiveTab("policies");
@@ -119,8 +166,12 @@ export default function AdminLeaveSanctionsPage() {
 
   useBackHandler(Boolean(selectedLeave), () => setSelectedLeave(null));
   useBackHandler(Boolean(selectedCompOff), () => setSelectedCompOff(null));
+  useBackHandler(Boolean(selectedOfficeWork), () => setSelectedOfficeWork(null));
   useBackHandler(isPolicyModalOpen, () => setIsPolicyModalOpen(false));
   useBackHandler(isHolidayModalOpen, () => setIsHolidayModalOpen(false));
+  useBackHandler(Boolean(reducedHoursModal), () => setReducedHoursModal(null));
+  useBackHandler(isSlotModalOpen, () => setIsSlotModalOpen(false));
+  useBackHandler(Boolean(assigningSlot), () => setAssigningSlot(null));
 
   const openAddPolicyModal = () => {
     setEditingPolicy(null);
@@ -200,24 +251,37 @@ export default function AdminLeaveSanctionsPage() {
     }
   };
 
-  // Fetch leaves, policies, comp-offs, holidays & calendar settings
+  // Fetch leaves, policies, comp-offs, office-work, holidays, calendar settings & biometric slots
   const loadData = async () => {
     try {
       setLoading(true);
-      const [leavesRes, policiesRes, compOffsRes, holidaysRes, settingsRes] = await Promise.all([
-        fetch("/api/leaves"),
-        fetch("/api/leave-policies"),
-        fetch("/api/comp-offs"),
-        fetch("/api/holidays"),
-        fetch("/api/calendar-settings"),
-      ]);
+      const [leavesRes, policiesRes, compOffsRes, holidaysRes, settingsRes, officeWorkRes, slotsRes] =
+        await Promise.all([
+          fetch("/api/leaves"),
+          fetch("/api/leave-policies"),
+          fetch("/api/comp-offs"),
+          fetch("/api/holidays"),
+          fetch("/api/calendar-settings"),
+          fetch("/api/attendance/office-work"),
+          fetch("/api/biometric-slots"),
+        ]);
 
-      const [leavesData, policiesData, compOffsData, holidaysData, settingsData] = await Promise.all([
+      const [
+        leavesData,
+        policiesData,
+        compOffsData,
+        holidaysData,
+        settingsData,
+        officeWorkData,
+        slotsData,
+      ] = await Promise.all([
         leavesRes.json(),
         policiesRes.json(),
         compOffsRes.json(),
         holidaysRes.json(),
         settingsRes.json(),
+        officeWorkRes.json(),
+        slotsRes.json(),
       ]);
 
       if (leavesData.success) setLeaves(leavesData.data);
@@ -225,10 +289,270 @@ export default function AdminLeaveSanctionsPage() {
       if (compOffsData.success) setCompOffs(compOffsData.data);
       if (holidaysData.success) setHolidays(holidaysData.data);
       if (settingsData.success) setCalendarSetting(settingsData.data);
+      if (officeWorkData.success) setOfficeWorkRequests(officeWorkData.data);
+      if (slotsData.success) setBiometricSlots(slotsData.data);
     } catch (err) {
       console.error(err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Reduced Working Hours Handler (Manage Calendar Tab)
+  const openReducedHoursModal = (dateStr, existingHoliday = null) => {
+    setReducedHoursModal({
+      date: dateStr,
+      requiredHours:
+        existingHoliday?.requiredHours && Number(existingHoliday.requiredHours) > 0
+          ? String(existingHoliday.requiredHours)
+          : "6",
+      name:
+        existingHoliday?.name && existingHoliday.type === "REDUCED_HOURS"
+          ? existingHoliday.name
+          : "Short Working Day",
+    });
+  };
+
+  const handleSaveReducedHours = async (e) => {
+    e.preventDefault();
+    if (!reducedHoursModal?.date) return;
+    const parsedHrs = parseFloat(reducedHoursModal.requiredHours);
+    if (!Number.isFinite(parsedHrs) || parsedHrs <= 0 || parsedHrs > 16) {
+      alert("Please enter valid daily required hours (between 1 and 16).");
+      return;
+    }
+    setSavingReducedHours(true);
+    try {
+      const res = await fetch("/api/holidays", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          date: reducedHoursModal.date,
+          name: reducedHoursModal.name?.trim() || `Reduced Hours (${parsedHrs}h)`,
+          type: "REDUCED_HOURS",
+          isWorkingDay: true,
+          requiredHours: parsedHrs,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setNotification({
+          type: "success",
+          message: `Daily required working hours on ${reducedHoursModal.date} updated to ${parsedHrs}h for all employees (no <8h orange alert if >= ${parsedHrs}h worked).`,
+        });
+        setReducedHoursModal(null);
+        loadData();
+      } else {
+        alert(data.error || "Failed to update daily required hours.");
+      }
+    } catch {
+      alert("Error saving daily hours setting.");
+    } finally {
+      setSavingReducedHours(false);
+    }
+  };
+
+  // Late Punch Office Work Review Handler
+  const handleReviewOfficeWork = async (attendanceId, status) => {
+    setOfficeWorkActionLoading(true);
+    try {
+      const res = await fetch("/api/attendance/office-work", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: attendanceId,
+          status,
+          actionNotes:
+            officeWorkNotes.trim() ||
+            (status === "APPROVED" ? "Approved as Office Work." : "Rejected by Admin."),
+          actionBy: currentUser?.name || "Admin",
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setNotification({
+          type: "success",
+          message: `Office Work request ${status.toLowerCase()} cleanly! Monthly late count updated.`,
+        });
+        setSelectedOfficeWork(null);
+        setOfficeWorkNotes("");
+        loadData();
+      } else {
+        setNotification({ type: "error", message: data.error || "Action failed." });
+      }
+    } catch {
+      setNotification({ type: "error", message: "Error reviewing Office Work request." });
+    } finally {
+      setOfficeWorkActionLoading(false);
+    }
+  };
+
+  // Super Admin Biometric Shift Slot Handlers
+  const openAddSlotModal = () => {
+    setEditingSlot(null);
+    setSlotForm({
+      name: "",
+      startTime: "10:00 AM",
+      endTime: "06:00 PM",
+      graceMinutes: 15,
+      isDefault: biometricSlots.length === 0,
+    });
+    setIsSlotModalOpen(true);
+  };
+
+  const openEditSlotModal = (slot) => {
+    setEditingSlot(slot);
+    setSlotForm({
+      name: slot.name,
+      startTime: slot.startTime,
+      endTime: slot.endTime,
+      graceMinutes: slot.graceMinutes ?? 15,
+      isDefault: Boolean(slot.isDefault),
+    });
+    setIsSlotModalOpen(true);
+  };
+
+  const handleSaveSlot = async (e) => {
+    e.preventDefault();
+    setSavingSlot(true);
+    try {
+      const method = editingSlot ? "PUT" : "POST";
+      const payload = editingSlot
+        ? { id: editingSlot.id, ...slotForm, graceMinutes: parseInt(slotForm.graceMinutes, 10) || 0 }
+        : { ...slotForm, graceMinutes: parseInt(slotForm.graceMinutes, 10) || 0 };
+
+      const res = await fetch("/api/biometric-slots", {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setNotification({
+          type: "success",
+          message: editingSlot
+            ? `Shift slot "${slotForm.name}" updated cleanly.`
+            : `Shift slot "${slotForm.name}" created cleanly.`,
+        });
+        setIsSlotModalOpen(false);
+        loadData();
+        refreshUsers?.();
+      } else {
+        alert(data.error || "Failed to save shift slot.");
+      }
+    } catch {
+      alert("Error saving shift slot.");
+    } finally {
+      setSavingSlot(false);
+    }
+  };
+
+  const handleSetDefaultSlot = async (slot) => {
+    try {
+      const res = await fetch("/api/biometric-slots", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: slot.id, isDefault: true }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setNotification({
+          type: "success",
+          message: `"${slot.name}" (${slot.startTime} - ${slot.endTime}) is now the Default Biometric Slot for all unassigned employees.`,
+        });
+        loadData();
+        refreshUsers?.();
+      }
+    } catch {
+      setNotification({ type: "error", message: "Failed to set default slot." });
+    }
+  };
+
+  const handleDeleteSlot = async (slot) => {
+    if (!window.confirm(`Delete shift slot "${slot.name}"? Any assigned employees will fall back to the default slot.`)) {
+      return;
+    }
+    try {
+      const res = await fetch(`/api/biometric-slots?id=${slot.id}`, { method: "DELETE" });
+      const data = await res.json();
+      if (data.success) {
+        setNotification({ type: "success", message: `Shift slot "${slot.name}" deleted.` });
+        loadData();
+        refreshUsers?.();
+      } else {
+        setNotification({ type: "error", message: data.error || "Failed to delete slot." });
+      }
+    } catch {
+      setNotification({ type: "error", message: "Error deleting slot." });
+    }
+  };
+
+  const openAssignSlotModal = (slot) => {
+    setAssigningSlot(slot);
+    setSlotSelectedUserIds((slot.users || []).map((u) => u.id));
+    setSlotEmpSearch("");
+  };
+
+  const handleSaveSlotAssignments = async (e) => {
+    e.preventDefault();
+    if (!assigningSlot) return;
+    setSavingSlotAssign(true);
+    try {
+      const res = await fetch("/api/biometric-slots", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: assigningSlot.id, userIds: slotSelectedUserIds }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setNotification({
+          type: "success",
+          message: `Updated employee assignments for "${assigningSlot.name}" (${slotSelectedUserIds.length} employee(s) assigned).`,
+        });
+        setAssigningSlot(null);
+        loadData();
+        refreshUsers?.();
+      } else {
+        alert(data.error || "Failed to update slot assignments.");
+      }
+    } catch {
+      alert("Error updating slot assignments.");
+    } finally {
+      setSavingSlotAssign(false);
+    }
+  };
+
+  const handleApplyWeeklyOffToEmployees = async () => {
+    if (weeklyOffUserIds.length === 0) {
+      alert("Please select at least one employee to update their Weekly Off schedule.");
+      return;
+    }
+    setSavingWeeklyOff(true);
+    try {
+      const res = await fetch("/api/employee-work-settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userIds: weeklyOffUserIds,
+          weeklyOffDay: weeklyOffTargetRule,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setNotification({
+          type: "success",
+          message: `Assigned weekly off rule (${weeklyOffTargetRule}) to ${weeklyOffUserIds.length} selected employee(s).`,
+        });
+        setWeeklyOffUserIds([]);
+        refreshUsers?.();
+        loadData();
+      } else {
+        alert(data.error || "Failed to assign weekly off.");
+      }
+    } catch {
+      alert("Error assigning employee weekly off.");
+    } finally {
+      setSavingWeeklyOff(false);
     }
   };
 
@@ -355,7 +679,7 @@ export default function AdminLeaveSanctionsPage() {
           ? new URL(urlStr, window.location.origin).search
           : window.location.search;
         const tabParam = new URLSearchParams(search).get("tab");
-        if (tabParam && ["requests", "compoff", "policies", "calendar"].includes(tabParam)) {
+        if (tabParam && ["requests", "compoff", "officework", "policies", "calendar", "settings"].includes(tabParam)) {
           setActiveTab(tabParam);
         }
       } catch {}
@@ -499,7 +823,7 @@ export default function AdminLeaveSanctionsPage() {
         if (result.success) {
           setNotification({
             type: "success",
-            message: `Leave policy "${payload.name}" created and assigned to all employees for 1 Jan - 31 Dec 2026!`,
+            message: `Leave policy "${payload.name}" created and assigned to all employees for 1 Jan - 31 Dec ${new Date().getFullYear()}!`,
           });
           setIsPolicyModalOpen(false);
           loadData();
@@ -539,6 +863,20 @@ export default function AdminLeaveSanctionsPage() {
   const scopedCompOffs = compOffs.filter((claim) => {
     const emp = claim.user || employees.find((e) => e.id === claim.userId);
     return canAccessEmployee(emp);
+  });
+
+  const scopedOfficeWork = officeWorkRequests.filter((rec) => {
+    const emp = rec.user || employees.find((e) => e.id === rec.userId);
+    return canAccessEmployee(emp);
+  });
+  const pendingOfficeWork = scopedOfficeWork.filter((r) => r.officeWorkStatus === "PENDING").length;
+  const filteredOfficeWork = scopedOfficeWork.filter((r) => {
+    const matchesStatus = officeWorkFilter === "ALL" || r.officeWorkStatus === officeWorkFilter;
+    const matchesSearch =
+      r.user?.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      r.user?.employeeId?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      r.officeWorkReason?.toLowerCase().includes(searchTerm.toLowerCase());
+    return matchesStatus && matchesSearch;
   });
 
   // Stats calculation - Leave Requests
@@ -683,6 +1021,18 @@ export default function AdminLeaveSanctionsPage() {
                 <Award className="w-4 h-4" />
                 <span>Comp Off Claims ({pendingCompOffs} Pending)</span>
               </button>
+
+              <button
+                onClick={() => setActiveTab("officework")}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                  activeTab === "officework"
+                    ? "bg-rose-900 text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                }`}
+              >
+                <AlertTriangle className="w-4 h-4" />
+                <span>Late / Office Work ({pendingOfficeWork} Pending)</span>
+              </button>
             </>
           )}
 
@@ -712,6 +1062,20 @@ export default function AdminLeaveSanctionsPage() {
                 <span>Manage Monthly Calendar & Roster</span>
               </button>
             </>
+          )}
+
+          {isSuperAdmin && (
+            <button
+              onClick={() => setActiveTab("settings")}
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                activeTab === "settings"
+                  ? "bg-rose-900 text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+              }`}
+            >
+              <Settings className="w-4 h-4" />
+              <span>Settings</span>
+            </button>
           )}
         </div>
 
@@ -1404,6 +1768,120 @@ export default function AdminLeaveSanctionsPage() {
           </div>
         )}
 
+        {/* VIEW 2B: LATE PUNCH / OFFICE WORK REGULARIZATION */}
+        {activeTab === "officework" && canViewLeavesTab && (
+          <div className="space-y-6 animate-in fade-in">
+            <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
+              <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/70">
+                <div>
+                  <h3 className="font-bold text-base text-slate-900">
+                    Late Biometric Punch — Office Work Regularization
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Review employee requests claiming late biometric check-ins were due to official office work. Approving removes the late count (and any 3rd-late Absent penalty).
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {["PENDING", "APPROVED", "REJECTED", "ALL"].map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setOfficeWorkFilter(st)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                        officeWorkFilter === st
+                          ? "bg-rose-900 text-white shadow-xs"
+                          : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredOfficeWork.length === 0 ? (
+                <div className="p-12 text-center text-slate-400 text-sm">
+                  No {officeWorkFilter !== "ALL" ? officeWorkFilter.toLowerCase() : ""} Office Work requests found.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {filteredOfficeWork.map((rec) => {
+                    const dateStr = (rec.date || "").split("T")[0];
+                    return (
+                      <div key={rec.id} className="p-5 hover:bg-slate-50/60 transition">
+                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                          <div className="space-y-2 flex-1">
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              <span className="font-bold text-sm text-slate-900">
+                                {rec.user?.name || "Employee"}
+                              </span>
+                              <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                                {rec.user?.employeeId}
+                              </span>
+                              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                                Date: {dateStr}
+                              </span>
+                              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                                Punch: {rec.entryTime} {rec.expectedStartTime ? `(Shift: ${rec.expectedStartTime})` : ""}
+                              </span>
+                              {rec.isLateAbsent && rec.officeWorkStatus !== "APPROVED" && (
+                                <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-red-100 text-red-800 border border-red-200">
+                                  3rd Late — Marked Absent
+                                </span>
+                              )}
+                              <span
+                                className={`text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border ${
+                                  rec.officeWorkStatus === "APPROVED"
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    : rec.officeWorkStatus === "REJECTED"
+                                    ? "bg-rose-50 text-rose-700 border-rose-200"
+                                    : "bg-amber-50 text-amber-700 border-amber-200"
+                                }`}
+                              >
+                                {rec.officeWorkStatus}
+                              </span>
+                            </div>
+
+                            <div className="text-xs text-slate-700 bg-slate-50 border border-slate-200/80 rounded-xl p-3">
+                              <span className="font-bold text-slate-900">Office Work Reason:</span>{" "}
+                              {rec.officeWorkReason}
+                            </div>
+
+                            {rec.officeWorkActionNotes && (
+                              <div className="text-[11px] text-slate-500">
+                                <strong>Remarks ({rec.officeWorkActionBy || "Admin"}):</strong>{" "}
+                                {rec.officeWorkActionNotes}
+                              </div>
+                            )}
+                          </div>
+
+                          {canApproveLeaves && (
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedOfficeWork(rec);
+                                  setOfficeWorkNotes(rec.officeWorkActionNotes || "");
+                                }}
+                                className="px-4 py-2 bg-linear-to-r from-rose-800 to-rose-900 hover:from-rose-700 hover:to-rose-800 text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer flex items-center gap-1.5"
+                              >
+                                <ShieldCheck className="w-4 h-4" />
+                                <span>
+                                  {rec.officeWorkStatus === "PENDING" ? "Review Request" : "Update Decision"}
+                                </span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* VIEW 3: ANNUAL LEAVE POLICIES (1 Jan - 31 Dec) */}
         {activeTab === "policies" && canManagePolicies && (
           <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-6 animate-in fade-in">
@@ -1416,7 +1894,7 @@ export default function AdminLeaveSanctionsPage() {
                   </h3>
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
-                  Each leave type defined here is directly and automatically assigned to all employees for the annual cycle.
+                  Annual policies automatically renew every 1 Jan for all employees. Compensatory Off continues on its 60-day (2-month) rolling validity instead of an annual reset.
                 </p>
               </div>
 
@@ -1511,7 +1989,7 @@ export default function AdminLeaveSanctionsPage() {
                     </div>
                     {pol.code === "CO" ? (
                       <span className="text-[10px] text-teal-800 font-bold bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-full">
-                        Valid for 60 Days
+                        60-Day (2 Mo) Validity
                       </span>
                     ) : pol.isUnlimited || pol.code === "OD" || pol.name === "On Duty Leave" ? (
                       <span className="text-[10px] text-sky-800 font-bold bg-sky-50 border border-sky-200 px-2.5 py-1 rounded-full">
@@ -1519,7 +1997,7 @@ export default function AdminLeaveSanctionsPage() {
                       </span>
                     ) : (
                       <span className="text-[10px] text-emerald-800 font-bold bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
-                        1 Jan - 31 Dec Cycle
+                        Auto-Renews Jan 1 (1 Jan - 31 Dec)
                       </span>
                     )}
                   </div>
@@ -1651,7 +2129,7 @@ export default function AdminLeaveSanctionsPage() {
                     onChange={(e) => setCalendarYear(parseInt(e.target.value, 10))}
                     className="bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs rounded-xl px-3 py-2 cursor-pointer focus:outline-hidden"
                   >
-                    {[2025, 2026, 2027].map((y) => (
+                    {calendarYearOptions.map((y) => (
                       <option key={y} value={y} className="text-slate-900 bg-white">
                         {y}
                       </option>
@@ -1757,7 +2235,9 @@ export default function AdminLeaveSanctionsPage() {
                             )}
                             {isForcedWorkingDay && (
                               <span className="text-[9px] font-black uppercase px-1.5 py-0.2 rounded bg-emerald-200 text-emerald-950 border border-emerald-300">
-                                Working Day
+                                {holiday?.requiredHours && Number(holiday.requiredHours) < 8
+                                  ? `Min ${holiday.requiredHours}h Day`
+                                  : "Working Day"}
                               </span>
                             )}
                             {!holiday && isDefaultWeeklyOff && (
@@ -1779,7 +2259,9 @@ export default function AdminLeaveSanctionsPage() {
                             <div
                               className={`p-1.5 rounded-lg border text-[10px] font-bold leading-tight ${
                                 isForcedWorkingDay
-                                  ? "bg-emerald-100 border-emerald-300 text-emerald-950"
+                                  ? holiday?.requiredHours && Number(holiday.requiredHours) < 8
+                                    ? "bg-teal-50 border-teal-300 text-teal-950"
+                                    : "bg-emerald-100 border-emerald-300 text-emerald-950"
                                   : "bg-rose-100 border-rose-300 text-rose-950"
                               }`}
                             >
@@ -1791,8 +2273,12 @@ export default function AdminLeaveSanctionsPage() {
                                 )}
                                 <span className="truncate">{holiday.name}</span>
                               </div>
-                              <div className="text-[9px] opacity-75 font-medium mt-0.5">
-                                {isForcedWorkingDay ? "Duty declared by Admin" : holiday.type}
+                              <div className="text-[9px] opacity-80 font-medium mt-0.5">
+                                {holiday?.requiredHours && Number(holiday.requiredHours) > 0
+                                  ? `Required: ${holiday.requiredHours}h (No <8h orange)`
+                                  : isForcedWorkingDay
+                                  ? "Duty declared by Admin"
+                                  : holiday.type}
                               </div>
                             </div>
                           ) : isDefaultWeeklyOff ? (
@@ -1801,22 +2287,32 @@ export default function AdminLeaveSanctionsPage() {
                             </div>
                           ) : (
                             <div className="text-[10px] text-emerald-800 font-medium text-center py-1">
-                              Standard Office
+                              Standard 8h Office
                             </div>
                           )}
                         </div>
 
                         {/* Bottom: Quick Admin Controls */}
-                        <div className="mt-2 pt-1 border-t border-black/5 flex items-center justify-between gap-1">
+                        <div className="mt-2 pt-1 border-t border-black/5 flex flex-wrap items-center justify-between gap-1">
                           {isActualWorkingDay ? (
-                            <button
-                              type="button"
-                              onClick={() => openAddHolidayModal(dateString)}
-                              className="text-[9px] font-bold text-rose-800 hover:text-rose-950 hover:underline cursor-pointer"
-                              title="Declare this day as a holiday"
-                            >
-                              + Holiday
-                            </button>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openAddHolidayModal(dateString)}
+                                className="text-[9px] font-bold text-rose-800 hover:text-rose-950 hover:underline cursor-pointer"
+                                title="Declare this day as a holiday"
+                              >
+                                + Holiday
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openReducedHoursModal(dateString, holiday)}
+                                className="text-[9px] font-bold text-teal-800 hover:text-teal-950 hover:underline cursor-pointer"
+                                title="Reduce daily working hours threshold from 8h for all employees on this day"
+                              >
+                                Min Hrs
+                              </button>
+                            </div>
                           ) : (
                             <button
                               type="button"
@@ -1873,6 +2369,352 @@ export default function AdminLeaveSanctionsPage() {
 
                 <div className="text-slate-400 text-xs">
                   Active Year: {calendarYear}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* VIEW 5: SUPER ADMIN ATTENDANCE SETTINGS (Shift Slots + Per-Employee Weekly Off) */}
+        {activeTab === "settings" && isSuperAdmin && (
+          <div className="space-y-6 animate-in fade-in">
+            {/* PANEL 1: Biometric Time Slots & 15-Min Grace Configuration */}
+            <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+                <div className="flex items-start gap-3">
+                  <div className="p-2.5 bg-rose-50 text-rose-800 border border-rose-200 rounded-xl shrink-0">
+                    <Clock className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-base text-slate-900">
+                      Biometric Shift Time Slots &amp; Late Punch Rules
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Create custom check-in/out slots (e.g. 9 AM - 6 PM, 10 AM - 6 PM), set one as Default for all employees, or assign slots to specific employees. Employees get a 15-minute grace window before a check-in counts as Late; the 3rd unexcused late punch in a month marks that day Absent.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={openAddSlotModal}
+                  className="flex items-center gap-2 px-4 py-2.5 bg-linear-to-r from-rose-800 to-rose-900 hover:from-rose-700 hover:to-rose-800 text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer shrink-0 self-start"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Create Time Slot</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {biometricSlots.map((slot) => {
+                  const cutoff = computeSlotCutoffLabel(slot.startTime, slot.graceMinutes ?? 15);
+                  const assignedList = slot.users || [];
+                  return (
+                    <div
+                      key={slot.id}
+                      className={`p-5 rounded-2xl border flex flex-col justify-between space-y-4 transition ${
+                        slot.isDefault
+                          ? "border-rose-300 bg-rose-50/40 ring-1 ring-rose-500/15"
+                          : "border-slate-200 bg-slate-50/60 hover:border-slate-300"
+                      }`}
+                    >
+                      <div className="space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <h4 className="font-bold text-sm text-slate-900">{slot.name}</h4>
+                              {slot.isDefault && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-800 text-white">
+                                  DEFAULT
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs font-extrabold text-indigo-800 mt-1">
+                              {slot.startTime} — {slot.endTime}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openEditSlotModal(slot)}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-700 hover:bg-white transition cursor-pointer"
+                              title="Edit time slot"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            {biometricSlots.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteSlot(slot)}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-rose-700 hover:bg-white transition cursor-pointer"
+                                title="Delete time slot"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="text-[11px] bg-white border border-slate-200/80 rounded-xl p-2.5 space-y-1">
+                          <div className="flex items-center justify-between text-slate-700">
+                            <span>Grace Window:</span>
+                            <strong className="text-emerald-700">
+                              +{slot.graceMinutes ?? 15} mins (Till {cutoff})
+                            </strong>
+                          </div>
+                          <div className="flex items-center justify-between text-slate-700">
+                            <span>Coverage:</span>
+                            <strong className="text-slate-900">
+                              {slot.isDefault
+                                ? `Default + ${assignedList.length} explicit`
+                                : `${assignedList.length} employee(s)`}
+                            </strong>
+                          </div>
+                        </div>
+
+                        {assignedList.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {assignedList.slice(0, 4).map((u) => (
+                              <span
+                                key={u.id}
+                                className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700"
+                              >
+                                {u.name}
+                              </span>
+                            ))}
+                            {assignedList.length > 4 && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-200 text-slate-700">
+                                +{assignedList.length - 4} more
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="pt-3 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openAssignSlotModal(slot)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition cursor-pointer"
+                        >
+                          <Users className="w-3.5 h-3.5" />
+                          <span>Assign Employees</span>
+                        </button>
+
+                        {!slot.isDefault && (
+                          <button
+                            type="button"
+                            onClick={() => handleSetDefaultSlot(slot)}
+                            className="px-3 py-1.5 rounded-xl bg-white border border-rose-200 text-rose-800 hover:bg-rose-50 text-[11px] font-bold transition cursor-pointer"
+                          >
+                            Set as Default
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* PANEL 2: Per-Employee Weekly Off Assignment */}
+            <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-xs space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+                <div className="flex items-start gap-3">
+                  <div className="p-2.5 bg-amber-50 text-amber-800 border border-amber-200 rounded-xl shrink-0">
+                    <Sun className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-base text-slate-900">
+                      Employee-Wise Weekly Off Schedule
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Choose a Weekly Off pattern and check the employee(s) below to apply it individually on a per-employee basis.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Weekly Off Rule Selector Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+                {[
+                  {
+                    id: "SUNDAY",
+                    title: "Every Sunday (Default)",
+                    desc: "All Sundays are weekly off. Mon - Sat are scheduled working days (6-day workweek).",
+                  },
+                  {
+                    id: "SATURDAY_SUNDAY",
+                    title: "Saturday & Sunday",
+                    desc: "Both Saturday and Sunday are weekly off. Mon - Fri are working days (5-day workweek).",
+                  },
+                  {
+                    id: "SUNDAY_ALT_SATURDAY",
+                    title: "Every Sunday + Alternate Saturdays",
+                    desc: "All Sundays off plus 2nd & 4th Saturdays off. Remaining days are regular working days.",
+                  },
+                  {
+                    id: "INHERIT",
+                    title: "Follow Org Default",
+                    desc: "Clear employee override so the organization weekly off rule applies automatically.",
+                  },
+                ].map((opt) => {
+                  const active = weeklyOffTargetRule === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setWeeklyOffTargetRule(opt.id)}
+                      className={`text-left p-4 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between space-y-2 ${
+                        active
+                          ? "bg-rose-50/70 border-rose-400 ring-2 ring-rose-500/20 shadow-xs"
+                          : "bg-slate-50/60 border-slate-200 hover:border-slate-300"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-bold text-xs text-slate-900">{opt.title}</span>
+                        {active && (
+                          <span className="w-5 h-5 rounded-full bg-rose-700 text-white flex items-center justify-center text-[11px] font-black shrink-0">
+                            ✓
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 leading-relaxed">{opt.desc}</p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Employee Multi-Select Picker + Apply Button */}
+              <div className="border border-slate-200 rounded-2xl overflow-hidden">
+                <div className="p-3.5 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="relative flex-1 max-w-sm">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      value={weeklyOffSearch}
+                      onChange={(e) => setWeeklyOffSearch(e.target.value)}
+                      placeholder="Search employee name, ID, or department..."
+                      className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl text-slate-900 focus:ring-2 focus:ring-rose-500"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold text-slate-600">
+                      Selected: {weeklyOffUserIds.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const visibleIds = employees
+                          .filter((e) => !isSuperAdminRole(e.role))
+                          .filter(
+                            (e) =>
+                              !weeklyOffSearch.trim() ||
+                              e.name?.toLowerCase().includes(weeklyOffSearch.toLowerCase()) ||
+                              e.employeeId?.toLowerCase().includes(weeklyOffSearch.toLowerCase()) ||
+                              e.department?.toLowerCase().includes(weeklyOffSearch.toLowerCase())
+                          )
+                          .map((e) => e.id);
+                        setWeeklyOffUserIds(visibleIds);
+                      }}
+                      className="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    >
+                      Select All Visible
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWeeklyOffUserIds([])}
+                      className="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingWeeklyOff || weeklyOffUserIds.length === 0}
+                      onClick={handleApplyWeeklyOffToEmployees}
+                      className="px-4 py-1.5 rounded-xl bg-rose-800 hover:bg-rose-900 text-white text-xs font-bold shadow-xs transition disabled:opacity-50 cursor-pointer"
+                    >
+                      {savingWeeklyOff ? "Applying..." : "Apply to Selected Employees"}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                  {employees
+                    .filter((e) => !isSuperAdminRole(e.role))
+                    .filter(
+                      (e) =>
+                        !weeklyOffSearch.trim() ||
+                        e.name?.toLowerCase().includes(weeklyOffSearch.toLowerCase()) ||
+                        e.employeeId?.toLowerCase().includes(weeklyOffSearch.toLowerCase()) ||
+                        e.department?.toLowerCase().includes(weeklyOffSearch.toLowerCase())
+                    )
+                    .map((emp) => {
+                      const checked = weeklyOffUserIds.includes(emp.id);
+                      const woLabel =
+                        emp.weeklyOffDay === "SATURDAY_SUNDAY"
+                          ? "Sat & Sun"
+                          : emp.weeklyOffDay === "SUNDAY_ALT_SATURDAY"
+                          ? "Sun + Alt Sat"
+                          : emp.weeklyOffDay === "SUNDAY"
+                          ? "Every Sunday"
+                          : "Org Default";
+                      const empSlotName =
+                        emp.shiftSlot?.name ||
+                        biometricSlots.find((s) => s.id === emp.shiftSlotId)?.name ||
+                        "Default Slot";
+                      return (
+                        <label
+                          key={emp.id}
+                          className={`flex items-center justify-between gap-3 px-4 py-2.5 cursor-pointer hover:bg-slate-50 transition ${
+                            checked ? "bg-rose-50/40" : ""
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setWeeklyOffUserIds((prev) => [...prev, emp.id]);
+                                } else {
+                                  setWeeklyOffUserIds((prev) => prev.filter((id) => id !== emp.id));
+                                }
+                              }}
+                              className="w-4 h-4 rounded border-slate-300 text-rose-800 focus:ring-rose-500"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 truncate">
+                                {emp.name}{" "}
+                                <span className="font-mono text-[10px] text-slate-500">
+                                  ({emp.employeeId})
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-500 truncate">
+                                {emp.department} • {emp.location}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                              {empSlotName}
+                            </span>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                emp.weeklyOffDay
+                                  ? "bg-amber-50 text-amber-800 border-amber-200"
+                                  : "bg-slate-100 text-slate-600 border-slate-200"
+                              }`}
+                            >
+                              {woLabel}
+                            </span>
+                          </div>
+                        </label>
+                      );
+                    })}
                 </div>
               </div>
             </div>
@@ -2319,7 +3161,7 @@ export default function AdminLeaveSanctionsPage() {
                 <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-950 flex items-start gap-2.5">
                   <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                   <span>
-                    When you click <strong>Approve (+1 Comp Off Day)</strong>, exactly 1 complementary leave will be credited to this employee&apos;s annual leave balance for year 2026.
+                    When you click <strong>Approve (+1 Comp Off Day)</strong>, exactly 1 complementary leave will be credited to this employee&apos;s Compensatory Off balance for <strong>60 days (2 months)</strong> from the earned date (independent of annual year-end renewal).
                   </span>
                 </div>
 
@@ -2470,6 +3312,417 @@ export default function AdminLeaveSanctionsPage() {
           doc={viewingDocument}
           onClose={() => setViewingDocument(null)}
         />
+
+        {/* MODAL: Review Late Punch Office Work Request */}
+        {selectedOfficeWork && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in">
+            <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
+              <div className="p-6 border-b border-slate-100 flex items-center justify-between bg-linear-to-r from-indigo-950 via-slate-900 to-indigo-950 text-white">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 rounded-xl">
+                    <Briefcase className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-base text-white">Review Office Work Exception</h3>
+                    <p className="text-xs text-indigo-200">
+                      Late biometric check-in regularization
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedOfficeWork(null)}
+                  className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 transition cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-6 space-y-4">
+                <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-1.5 text-xs">
+                  <div className="font-bold text-slate-900 text-sm">
+                    {selectedOfficeWork.user?.name} ({selectedOfficeWork.user?.employeeId})
+                  </div>
+                  <div className="text-slate-600">
+                    <strong>Date:</strong> {(selectedOfficeWork.date || "").split("T")[0]} |{" "}
+                    <strong>Punch-In:</strong> {selectedOfficeWork.entryTime}
+                  </div>
+                  <div className="bg-white p-2.5 rounded-xl border border-slate-200 text-slate-800">
+                    <strong>Reason:</strong> {selectedOfficeWork.officeWorkReason}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Admin Remarks (Optional)
+                  </label>
+                  <textarea
+                    rows="3"
+                    value={officeWorkNotes}
+                    onChange={(e) => setOfficeWorkNotes(e.target.value)}
+                    placeholder="Enter sanction remarks..."
+                    className="w-full text-xs bg-white border border-slate-200 rounded-xl p-3 text-slate-900 focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 pt-3 border-t border-slate-100">
+                  <button
+                    type="button"
+                    disabled={officeWorkActionLoading}
+                    onClick={() => handleReviewOfficeWork(selectedOfficeWork.id, "REJECTED")}
+                    className="flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs transition disabled:opacity-60 cursor-pointer"
+                  >
+                    <XCircle className="w-4 h-4" />
+                    Reject
+                  </button>
+                  <button
+                    type="button"
+                    disabled={officeWorkActionLoading}
+                    onClick={() => handleReviewOfficeWork(selectedOfficeWork.id, "APPROVED")}
+                    className="flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition disabled:opacity-60 cursor-pointer"
+                  >
+                    <CheckCircle className="w-4 h-4" />
+                    Approve (Office Work)
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL: Reduce Required Daily Hours for All Employees on a Calendar Date */}
+        {reducedHoursModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in">
+            <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
+              <div className="p-6 border-b border-slate-100 flex items-center justify-between bg-linear-to-r from-teal-950 via-slate-900 to-teal-950 text-white">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 bg-teal-500/20 border border-teal-400/30 text-teal-200 rounded-xl">
+                    <Clock className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-base text-white">Reduce Required Daily Hours</h3>
+                    <p className="text-xs text-teal-200">
+                      Date: {reducedHoursModal.date} (Applies to all employees)
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReducedHoursModal(null)}
+                  className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 transition cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveReducedHours} className="p-6 space-y-4">
+                <div className="p-3 bg-teal-50 border border-teal-200 rounded-xl text-xs text-teal-900">
+                  Employees working at least the reduced hours below on{" "}
+                  <strong>{reducedHoursModal.date}</strong> will show as <strong>Green (Present)</strong> instead of Orange (&lt; 8h).
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Minimum Full-Day Hours Required <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="1"
+                    max="16"
+                    required
+                    value={reducedHoursModal.requiredHours}
+                    onChange={(e) =>
+                      setReducedHoursModal((m) => ({ ...m, requiredHours: e.target.value }))
+                    }
+                    className="w-full text-xs bg-white border border-slate-200 rounded-xl p-3 text-slate-900 focus:ring-2 focus:ring-teal-500"
+                  />
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {[4, 5, 6, 7, 8].map((h) => (
+                      <button
+                        key={h}
+                        type="button"
+                        onClick={() =>
+                          setReducedHoursModal((m) => ({ ...m, requiredHours: String(h) }))
+                        }
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-teal-100 text-slate-700 hover:text-teal-900 transition cursor-pointer"
+                      >
+                        {h}h{h === 8 ? " (Normal)" : ""}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Calendar Note / Event Title
+                  </label>
+                  <input
+                    type="text"
+                    value={reducedHoursModal.name}
+                    onChange={(e) =>
+                      setReducedHoursModal((m) => ({ ...m, name: e.target.value }))
+                    }
+                    placeholder="e.g. Early Release / Team Event"
+                    className="w-full text-xs bg-white border border-slate-200 rounded-xl p-3 text-slate-900 focus:ring-2 focus:ring-teal-500"
+                  />
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setReducedHoursModal(null)}
+                    className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingReducedHours}
+                    className="px-5 py-2.5 bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs rounded-xl shadow-xs transition disabled:opacity-60 cursor-pointer"
+                  >
+                    {savingReducedHours ? "Saving..." : "Apply Reduced Hours"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL: Create / Edit Biometric Time Slot (Super Admin) */}
+        {isSlotModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in">
+            <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
+              <div className="p-6 border-b border-slate-100 flex items-center justify-between bg-linear-to-r from-rose-950 via-slate-900 to-rose-950 text-white">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 bg-rose-500/20 border border-rose-500/30 text-rose-200 rounded-xl">
+                    <Clock className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-base text-white">
+                      {editingSlot ? "Edit Biometric Shift Slot" : "Create Biometric Shift Slot"}
+                    </h3>
+                    <p className="text-xs text-slate-300">
+                      e.g. 09:00 AM - 06:00 PM or 10:00 AM - 06:00 PM
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsSlotModalOpen(false)}
+                  className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 transition cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveSlot} className="p-6 space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Slot Name <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={slotForm.name}
+                    onChange={(e) => setSlotForm((f) => ({ ...f, name: e.target.value }))}
+                    placeholder="e.g. General Shift (10 AM - 6 PM)"
+                    className="w-full text-xs bg-white border border-slate-200 rounded-xl p-3 text-slate-900 focus:ring-2 focus:ring-rose-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Start Time <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={slotForm.startTime}
+                      onChange={(e) => setSlotForm((f) => ({ ...f, startTime: e.target.value }))}
+                      placeholder="10:00 AM"
+                      className="w-full text-xs bg-white border border-slate-200 rounded-xl p-3 text-slate-900 focus:ring-2 focus:ring-rose-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      End Time <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={slotForm.endTime}
+                      onChange={(e) => setSlotForm((f) => ({ ...f, endTime: e.target.value }))}
+                      placeholder="06:00 PM"
+                      className="w-full text-xs bg-white border border-slate-200 rounded-xl p-3 text-slate-900 focus:ring-2 focus:ring-rose-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Late Grace Period (Minutes)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="120"
+                    value={slotForm.graceMinutes}
+                    onChange={(e) => setSlotForm((f) => ({ ...f, graceMinutes: e.target.value }))}
+                    className="w-full text-xs bg-white border border-slate-200 rounded-xl p-3 text-slate-900 focus:ring-2 focus:ring-rose-500"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Default is 15 minutes. Check-ins after{" "}
+                    <strong>
+                      {computeSlotCutoffLabel(slotForm.startTime, slotForm.graceMinutes || 0)}
+                    </strong>{" "}
+                    will be marked as Late.
+                  </p>
+                </div>
+
+                <label className="flex items-center gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer text-xs font-bold text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={slotForm.isDefault}
+                    onChange={(e) => setSlotForm((f) => ({ ...f, isDefault: e.target.checked }))}
+                    className="w-4 h-4 rounded border-slate-300 text-rose-800 focus:ring-rose-500"
+                  />
+                  <span>Set as Default Biometric Slot for All Employees</span>
+                </label>
+
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setIsSlotModalOpen(false)}
+                    className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingSlot}
+                    className="px-5 py-2.5 bg-linear-to-r from-rose-800 to-rose-900 hover:from-rose-700 hover:to-rose-800 text-white font-bold text-xs rounded-xl shadow-xs transition disabled:opacity-60 cursor-pointer"
+                  >
+                    {savingSlot ? "Saving..." : editingSlot ? "Update Shift Slot" : "Create Shift Slot"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL: Assign Employees to Biometric Shift Slot */}
+        {assigningSlot && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in">
+            <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-lg w-full overflow-hidden">
+              <div className="p-6 border-b border-slate-100 flex items-center justify-between bg-linear-to-r from-indigo-950 via-slate-900 to-indigo-950 text-white">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 rounded-xl">
+                    <Users className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-base text-white">
+                      Assign Employees — {assigningSlot.name}
+                    </h3>
+                    <p className="text-xs text-indigo-200">
+                      {assigningSlot.startTime} — {assigningSlot.endTime} (Grace till{" "}
+                      {computeSlotCutoffLabel(assigningSlot.startTime, assigningSlot.graceMinutes ?? 15)})
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAssigningSlot(null)}
+                  className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 transition cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveSlotAssignments} className="p-6 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      value={slotEmpSearch}
+                      onChange={(e) => setSlotEmpSearch(e.target.value)}
+                      placeholder="Filter employees..."
+                      className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl text-slate-900 focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <span className="text-xs font-bold text-indigo-700">
+                    {slotSelectedUserIds.length} selected
+                  </span>
+                </div>
+
+                <div className="max-h-72 overflow-y-auto border border-slate-200 rounded-2xl divide-y divide-slate-100">
+                  {employees
+                    .filter((e) => !isSuperAdminRole(e.role))
+                    .filter(
+                      (e) =>
+                        !slotEmpSearch.trim() ||
+                        e.name?.toLowerCase().includes(slotEmpSearch.toLowerCase()) ||
+                        e.employeeId?.toLowerCase().includes(slotEmpSearch.toLowerCase()) ||
+                        e.department?.toLowerCase().includes(slotEmpSearch.toLowerCase())
+                    )
+                    .map((emp) => {
+                      const checked = slotSelectedUserIds.includes(emp.id);
+                      return (
+                        <label
+                          key={emp.id}
+                          className={`flex items-center justify-between gap-3 px-4 py-2.5 cursor-pointer hover:bg-slate-50 ${
+                            checked ? "bg-indigo-50/40" : ""
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSlotSelectedUserIds((prev) => [...prev, emp.id]);
+                                } else {
+                                  setSlotSelectedUserIds((prev) => prev.filter((id) => id !== emp.id));
+                                }
+                              }}
+                              className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 truncate">
+                                {emp.name} ({emp.employeeId})
+                              </div>
+                              <div className="text-[11px] text-slate-500 truncate">
+                                {emp.department} • {emp.location}
+                              </div>
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setAssigningSlot(null)}
+                    className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingSlotAssign}
+                    className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl shadow-xs transition disabled:opacity-60 cursor-pointer"
+                  >
+                    {savingSlotAssign ? "Saving..." : "Save Employee Assignments"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
     </DashboardShell>
   );

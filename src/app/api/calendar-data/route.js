@@ -15,7 +15,7 @@ export async function GET(request) {
       );
     }
 
-    const [leaves, balances, holidays, compOffs, calendarSetting, attendanceRecords] =
+    const [leaves, balances, holidays, compOffs, calendarSetting, attendanceRecords, employee, slots] =
       await Promise.all([
         dataStore.getLeaves({ userId }),
         dataStore.getEmployeeBalances(userId, year),
@@ -23,7 +23,13 @@ export async function GET(request) {
         dataStore.getCompOffRequests(userId),
         dataStore.getCalendarSetting(),
         dataStore.getAttendanceRecords({ userId, year }),
+        dataStore.getEmployeeById(userId),
+        dataStore.getBiometricSlots(),
       ]);
+
+    const defaultSlot = slots.find((s) => s.isDefault) || slots[0] || null;
+    const assignedSlot = employee?.shiftSlot || defaultSlot;
+    const effectiveWeeklyOff = employee?.weeklyOffDay || calendarSetting?.weeklyOffDay || "SUNDAY";
 
     return NextResponse.json({
       success: true,
@@ -32,7 +38,13 @@ export async function GET(request) {
         balances,
         holidays,
         compOffs,
-        calendarSetting,
+        calendarSetting: {
+          ...(calendarSetting || {}),
+          weeklyOffDay: effectiveWeeklyOff,
+          orgWeeklyOffDay: calendarSetting?.weeklyOffDay || "SUNDAY",
+          employeeWeeklyOffDay: employee?.weeklyOffDay || null,
+          shiftSlot: assignedSlot,
+        },
         attendanceRecords,
       },
     });

@@ -10,12 +10,32 @@ import {
   DEFAULT_LOCATION_NAME,
   ALL_LOCATIONS_VALUE,
   normalizeLocationName,
+  isSuperAdminRole,
 } from "./permissions.js";
-import { resolveAttendanceDisplay } from "./attendanceUtils.js";
+import {
+  resolveAttendanceDisplay,
+  parseEntryTimeMinutes,
+  getIstDateTimeParts,
+  isWeeklyOffForRule,
+} from "./attendanceUtils.js";
 import {
   sendNewEmployeeWelcomeEmail,
   sendLeaveApplicationAdminEmail,
 } from "./mailer.js";
+
+export function getCurrentIstYear() {
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+  });
+  return parseInt(fmt.format(new Date()), 10) || new Date().getFullYear();
+}
+
+function isCompOffPolicyOrType(name, code = "") {
+  const cleanName = String(name || "").trim().toLowerCase();
+  const cleanCode = String(code || "").trim().toUpperCase();
+  return cleanCode === "CO" || cleanName === "compensatory off" || cleanName === "comp off";
+}
 
 // Default leave policies for the year (1 Jan - 31 Dec)
 const defaultLeavePolicies = [
@@ -71,8 +91,8 @@ const defaultLeavePolicies = [
 ];
 
 // Comprehensive Indian National & Gazetted Public Holidays calendar generator
-function getStandardNationalHolidays(year = 2026) {
-  const y = parseInt(year, 10) || 2026;
+function getStandardNationalHolidays(year = getCurrentIstYear()) {
+  const y = parseInt(year, 10) || getCurrentIstYear();
 
   // Fixed Date National & Gazetted Public Holidays (same date every year across the calendar)
   const fixed = [
@@ -151,8 +171,8 @@ function getStandardNationalHolidays(year = 2026) {
   }));
 }
 
-// Fixed Holidays default seed list for 2026
-const fixedHolidays = getStandardNationalHolidays(2026);
+// Fixed Holidays default seed list for current year
+const fixedHolidays = getStandardNationalHolidays(getCurrentIstYear());
 
 // Default Office Locations
 const defaultLocations = [
@@ -204,16 +224,17 @@ const initialEmployees = [
 ];
 
 // Helper to seed annual leave balances for an employee
-function generateInitialBalancesForUser(userId) {
+function generateInitialBalancesForUser(userId, year = getCurrentIstYear()) {
   return defaultLeavePolicies.map((policy) => {
+    const initialDays = isCompOffPolicyOrType(policy.name, policy.code) ? 0 : policy.defaultDaysPerYear;
     return {
-      id: `bal-${userId}-${policy.code}`,
+      id: `bal-${userId}-${policy.code}-${year}`,
       userId,
-      year: 2026,
+      year,
       leaveType: policy.name,
-      allocatedDays: policy.defaultDaysPerYear,
+      allocatedDays: initialDays,
       usedDays: 0,
-      remainingDays: policy.defaultDaysPerYear,
+      remainingDays: initialDays,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -288,7 +309,7 @@ export const dataStore = {
       try {
         return await prisma.user.findMany({
           orderBy: { createdAt: "desc" },
-          include: { leaves: true, leaveBalances: true },
+          include: { leaves: true, leaveBalances: true, shiftSlot: true },
         });
       } catch (err) {
         console.warn("Prisma fallback:", err.message);
@@ -306,7 +327,7 @@ export const dataStore = {
       try {
         return await prisma.user.findUnique({
           where: { id },
-          include: { leaves: true, leaveBalances: true },
+          include: { leaves: true, leaveBalances: true, shiftSlot: true },
         });
       } catch (err) {
         console.warn("Prisma fallback:", err.message);
@@ -437,16 +458,18 @@ export const dataStore = {
 
     globalMemory.__ERP_EMPLOYEES__.unshift(newEmp);
 
-    // Automatically allocate default leave policies for year 2026
+    // Automatically allocate annual leave policies for current calendar year (Comp Off stays 0 unless earned)
+    const curYear = getCurrentIstYear();
     globalMemory.__ERP_POLICIES__.forEach((policy) => {
+      const initialDays = isCompOffPolicyOrType(policy.name, policy.code) ? 0 : policy.defaultDaysPerYear;
       globalMemory.__ERP_BALANCES__.push({
-        id: `bal-${newEmp.id}-${policy.code}`,
+        id: `bal-${newEmp.id}-${policy.code}-${curYear}`,
         userId: newEmp.id,
-        year: 2026,
+        year: curYear,
         leaveType: policy.name,
-        allocatedDays: policy.defaultDaysPerYear,
+        allocatedDays: initialDays,
         usedDays: 0,
-        remainingDays: policy.defaultDaysPerYear,
+        remainingDays: initialDays,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       });
@@ -510,6 +533,8 @@ export const dataStore = {
       "biometricId",
       "employeeId",
       "customPermissions",
+      "weeklyOffDay",
+      "shiftSlotId",
     ]);
 
     const updatePayload = {};
@@ -532,6 +557,8 @@ export const dataStore = {
       delete updatePayload.biometricId;
       delete updatePayload.customPermissions;
       delete updatePayload.status;
+      delete updatePayload.weeklyOffDay;
+      delete updatePayload.shiftSlotId;
 
       const existing = await this.getEmployeeById(id);
       if (existing?.bankDetailsLocked) {
@@ -556,6 +583,15 @@ export const dataStore = {
       }
       if (updatePayload.customPermissions !== undefined) {
         updatePayload.customPermissions = normalizeUserPermissions(updatePayload.customPermissions);
+      }
+      if (updatePayload.weeklyOffDay !== undefined) {
+        updatePayload.weeklyOffDay =
+          updatePayload.weeklyOffDay && updatePayload.weeklyOffDay !== "INHERIT"
+            ? String(updatePayload.weeklyOffDay).trim()
+            : null;
+      }
+      if (updatePayload.shiftSlotId !== undefined) {
+        updatePayload.shiftSlotId = updatePayload.shiftSlotId ? String(updatePayload.shiftSlotId).trim() : null;
       }
     }
 
@@ -694,10 +730,11 @@ export const dataStore = {
     return true;
   },
 
-  // Helper: Calculate Comp Off 60-Day Validity & Available Balance via FIFO
-  async calculateCompOffBalanceForUser(userId, year = 2026) {
+  // Helper: Calculate Comp Off 60-Day Validity & Available Balance via FIFO (rolling 2-month window, not reset annually)
+  async calculateCompOffBalanceForUser(userId, year = getCurrentIstYear()) {
     const SIXTY_DAYS_MS = 60 * 24 * 60 * 60 * 1000;
     const now = new Date();
+    const targetYear = parseInt(year, 10) || getCurrentIstYear();
 
     if (await isPrismaAvailable()) {
       try {
@@ -716,6 +753,9 @@ export const dataStore = {
         ]);
 
         const totalUsedDays = approvedLeaves.reduce((sum, l) => sum + (l.daysCount || 0), 0);
+        const usedInTargetYear = approvedLeaves
+          .filter((l) => new Date(l.startDate).getUTCFullYear() === targetYear)
+          .reduce((sum, l) => sum + (l.daysCount || 0), 0);
 
         let usedDaysToConsume = totalUsedDays;
         let validAvailableDays = 0;
@@ -745,34 +785,34 @@ export const dataStore = {
           }
         }
 
-        const totalAllocated = totalUsedDays + validAvailableDays;
+        const totalAllocatedForYear = usedInTargetYear + validAvailableDays;
 
         await prisma.leaveBalance.upsert({
           where: {
             userId_year_leaveType: {
               userId,
-              year,
+              year: targetYear,
               leaveType: "Compensatory Off",
             },
           },
           update: {
-            allocatedDays: totalAllocated,
-            usedDays: totalUsedDays,
+            allocatedDays: totalAllocatedForYear,
+            usedDays: usedInTargetYear,
             remainingDays: validAvailableDays,
           },
           create: {
             userId,
-            year,
+            year: targetYear,
             leaveType: "Compensatory Off",
-            allocatedDays: totalAllocated,
-            usedDays: totalUsedDays,
+            allocatedDays: totalAllocatedForYear,
+            usedDays: usedInTargetYear,
             remainingDays: validAvailableDays,
           },
         }).catch(() => {});
 
         return {
           validAvailableDays,
-          totalUsedDays,
+          totalUsedDays: usedInTargetYear,
           expiredUnusedDays,
           totalApprovedClaims: approvedClaims.length,
         };
@@ -795,6 +835,9 @@ export const dataStore = {
       );
 
     const totalUsedDays = approvedLeaves.reduce((sum, l) => sum + (l.daysCount || 0), 0);
+    const usedInTargetYear = approvedLeaves
+      .filter((l) => new Date(l.startDate).getUTCFullYear() === targetYear)
+      .reduce((sum, l) => sum + (l.daysCount || 0), 0);
     let usedDaysToConsume = totalUsedDays;
     let validAvailableDays = 0;
     let expiredUnusedDays = 0;
@@ -823,21 +866,34 @@ export const dataStore = {
       }
     }
 
+    const totalAllocatedForYear = usedInTargetYear + validAvailableDays;
     const balIndex = (globalMemory.__ERP_BALANCES__ || []).findIndex(
-      (b) => b.userId === userId && b.year === year && (b.leaveType === "Compensatory Off" || b.leaveType === "Comp Off")
+      (b) => b.userId === userId && b.year === targetYear && (b.leaveType === "Compensatory Off" || b.leaveType === "Comp Off")
     );
     if (balIndex !== -1) {
       globalMemory.__ERP_BALANCES__[balIndex] = {
         ...globalMemory.__ERP_BALANCES__[balIndex],
-        allocatedDays: totalUsedDays + validAvailableDays,
-        usedDays: totalUsedDays,
+        allocatedDays: totalAllocatedForYear,
+        usedDays: usedInTargetYear,
         remainingDays: validAvailableDays,
       };
+    } else if (globalMemory.__ERP_BALANCES__) {
+      globalMemory.__ERP_BALANCES__.push({
+        id: `bal-${userId}-CO-${targetYear}-${Date.now()}`,
+        userId,
+        year: targetYear,
+        leaveType: "Compensatory Off",
+        allocatedDays: totalAllocatedForYear,
+        usedDays: usedInTargetYear,
+        remainingDays: validAvailableDays,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
     }
 
     return {
       validAvailableDays,
-      totalUsedDays,
+      totalUsedDays: usedInTargetYear,
       expiredUnusedDays,
       totalApprovedClaims: approvedClaims.length,
     };
@@ -933,27 +989,30 @@ export const dataStore = {
           },
         });
 
-        // Automatically allocate this new leave type to all existing employees for year 2026
-        const allUsers = await prisma.user.findMany({ select: { id: true } });
-        for (const u of allUsers) {
-          await prisma.leaveBalance.upsert({
-            where: {
-              userId_year_leaveType: {
-                userId: u.id,
-                year: 2026,
-                leaveType: created.name,
+        // Automatically allocate this new annual leave type to all existing employees for current year (skip Comp Off)
+        const curYear = getCurrentIstYear();
+        if (!isCompOffPolicyOrType(created.name, created.code)) {
+          const allUsers = await prisma.user.findMany({ select: { id: true } });
+          for (const u of allUsers) {
+            await prisma.leaveBalance.upsert({
+              where: {
+                userId_year_leaveType: {
+                  userId: u.id,
+                  year: curYear,
+                  leaveType: created.name,
+                },
               },
-            },
-            update: {},
-            create: {
-              userId: u.id,
-              year: 2026,
-              leaveType: created.name,
-              allocatedDays: created.defaultDaysPerYear,
-              usedDays: 0,
-              remainingDays: created.defaultDaysPerYear,
-            },
-          }).catch(() => {});
+              update: {},
+              create: {
+                userId: u.id,
+                year: curYear,
+                leaveType: created.name,
+                allocatedDays: created.defaultDaysPerYear,
+                usedDays: 0,
+                remainingDays: created.defaultDaysPerYear,
+              },
+            }).catch(() => {});
+          }
         }
 
         return { ...created, isUnlimited };
@@ -965,25 +1024,28 @@ export const dataStore = {
 
     globalMemory.__ERP_POLICIES__.push(newPolicy);
 
-    // Automatically allocate this new leave type to all employees for the year 2026
-    globalMemory.__ERP_EMPLOYEES__.forEach((emp) => {
-      const exists = globalMemory.__ERP_BALANCES__.find(
-        (b) => b.userId === emp.id && b.leaveType === newPolicy.name
-      );
-      if (!exists) {
-        globalMemory.__ERP_BALANCES__.push({
-          id: `bal-${emp.id}-${newPolicy.code}-${Date.now()}`,
-          userId: emp.id,
-          year: 2026,
-          leaveType: newPolicy.name,
-          allocatedDays: newPolicy.defaultDaysPerYear,
-          usedDays: 0,
-          remainingDays: newPolicy.defaultDaysPerYear,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        });
-      }
-    });
+    // Automatically allocate this new annual leave type to all employees for current year (skip Comp Off)
+    const curYear = getCurrentIstYear();
+    if (!isCompOffPolicyOrType(newPolicy.name, newPolicy.code)) {
+      globalMemory.__ERP_EMPLOYEES__.forEach((emp) => {
+        const exists = globalMemory.__ERP_BALANCES__.find(
+          (b) => b.userId === emp.id && b.year === curYear && b.leaveType === newPolicy.name
+        );
+        if (!exists) {
+          globalMemory.__ERP_BALANCES__.push({
+            id: `bal-${emp.id}-${newPolicy.code}-${curYear}-${Date.now()}`,
+            userId: emp.id,
+            year: curYear,
+            leaveType: newPolicy.name,
+            allocatedDays: newPolicy.defaultDaysPerYear,
+            usedDays: 0,
+            remainingDays: newPolicy.defaultDaysPerYear,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      });
+    }
 
     return newPolicy;
   },
@@ -1026,10 +1088,16 @@ export const dataStore = {
             });
           }
 
-          // Cascade quota changes to all employees
-          if (newDays !== existing.defaultDaysPerYear && !isNaN(newDays) && !isUnlimited && newCode !== "CO") {
+          // Cascade quota changes to all employees for current year (never overwrite Comp Off 60-day balance)
+          const curYear = getCurrentIstYear();
+          if (
+            newDays !== existing.defaultDaysPerYear &&
+            !isNaN(newDays) &&
+            !isUnlimited &&
+            !isCompOffPolicyOrType(newName, newCode)
+          ) {
             const allBalances = await prisma.leaveBalance.findMany({
-              where: { leaveType: newName, year: 2026 },
+              where: { leaveType: newName, year: curYear },
             });
             for (const bal of allBalances) {
               const newRemaining = Math.max(0, newDays - bal.usedDays);
@@ -1070,12 +1138,15 @@ export const dataStore = {
       isUnlimited,
     };
 
-    // Update corresponding employee leave balances in memory
+    // Update corresponding employee leave balances in memory for current year (never overwrite Comp Off 60-day balance)
+    const curYear = getCurrentIstYear();
     (globalMemory.__ERP_BALANCES__ || []).forEach((bal) => {
       if (bal.leaveType === oldPolicy.name) {
         bal.leaveType = newName;
-        bal.allocatedDays = newDays;
-        bal.remainingDays = Math.max(0, newDays - bal.usedDays);
+        if (!isCompOffPolicyOrType(newName, globalMemory.__ERP_POLICIES__[index].code) && bal.year === curYear) {
+          bal.allocatedDays = newDays;
+          bal.remainingDays = Math.max(0, newDays - bal.usedDays);
+        }
         bal.updatedAt = new Date().toISOString();
       }
     });
@@ -1123,7 +1194,7 @@ export const dataStore = {
     return true;
   },
 
-  async reconcileHalfDayAttendanceDeductions(userId, year = 2026) {
+  async reconcileHalfDayAttendanceDeductions(userId, year = getCurrentIstYear()) {
     if (!(await isPrismaAvailable()) || !userId) return;
     try {
       const startOfYear = new Date(Date.UTC(year, 0, 1, 0, 0, 0));
@@ -1139,7 +1210,11 @@ export const dataStore = {
       );
       if (!needsCheck) return;
 
-      const [holidays, calendarSetting, approvedLeaves, balances, activePolicies] = await Promise.all([
+      const [targetUser, holidays, calendarSetting, approvedLeaves, balances, activePolicies] = await Promise.all([
+        prisma.user.findUnique({
+          where: { id: userId },
+          select: { id: true, weeklyOffDay: true },
+        }),
         this.getHolidays(year),
         this.getCalendarSetting(),
         prisma.leaveRequest.findMany({
@@ -1155,7 +1230,7 @@ export const dataStore = {
       if (!balances || balances.length === 0) return;
 
       const activePolicyNames = new Set(activePolicies.map((p) => p.name));
-      const offRule = calendarSetting?.weeklyOffDay || "SUNDAY";
+      const offRule = targetUser?.weeklyOffDay || calendarSetting?.weeklyOffDay || "SUNDAY";
       const holidayMap = new Map(holidays.map((h) => [h.date, h]));
 
       const isNonDeductiblePolicy = (name) =>
@@ -1213,10 +1288,19 @@ export const dataStore = {
         });
 
         const resolved = resolveAttendanceDisplay(att, dateStr, now);
+        const minReqHours =
+          holiday?.requiredHours && Number(holiday.requiredHours) > 0
+            ? Number(holiday.requiredHours)
+            : null;
+        const isReducedDayMet =
+          minReqHours !== null && Number(resolved?.hoursWorked || 0) >= minReqHours;
+
         const isHalfDayDueToTime =
           !activeOff &&
           !activeHoliday &&
           !hasApprovedLeave &&
+          !att.isLateAbsent &&
+          !isReducedDayMet &&
           resolved?.effectiveStatus === "HALF_DAY";
 
         if (isHalfDayDueToTime && !att.halfDayLeaveDeducted) {
@@ -1267,14 +1351,16 @@ export const dataStore = {
     }
   },
 
-  async getEmployeeBalances(userId, year = 2026) {
+  async getEmployeeBalances(userId, year = getCurrentIstYear()) {
+    const targetYear = parseInt(year, 10) || getCurrentIstYear();
+
     if (await isPrismaAvailable()) {
       try {
-        const [compOffInfo, allPolicies, existingBalances] = await Promise.all([
-          this.calculateCompOffBalanceForUser(userId, year),
+        // 1. Auto-renew all active ANNUAL leave policies for targetYear (excluding Compensatory Off which runs on 60-day validity)
+        const [allPolicies, existingBalances] = await Promise.all([
           prisma.leaveTypePolicy.findMany(),
           prisma.leaveBalance.findMany({
-            where: { userId, year },
+            where: { userId, year: targetYear },
             orderBy: { leaveType: "asc" },
           }),
         ]);
@@ -1283,29 +1369,35 @@ export const dataStore = {
         const activePolicyNames = new Set(activePolicies.map((p) => p.name));
 
         const existingSet = new Set(existingBalances.map((b) => b.leaveType));
-        const missingRows = activePolicies
-          .filter((p) => !existingSet.has(p.name))
+        const missingAnnualRows = activePolicies
+          .filter(
+            (p) =>
+              !isCompOffPolicyOrType(p.name, p.code) && !existingSet.has(p.name)
+          )
           .map((p) => ({
             userId,
-            year,
+            year: targetYear,
             leaveType: p.name,
             allocatedDays: p.defaultDaysPerYear,
             usedDays: 0,
             remainingDays: p.defaultDaysPerYear,
           }));
 
-        if (missingRows.length > 0) {
+        if (missingAnnualRows.length > 0) {
           await prisma.leaveBalance.createMany({
-            data: missingRows,
+            data: missingAnnualRows,
             skipDuplicates: true,
           }).catch(() => {});
         }
 
-        // Reconcile any un-deducted or reversed half-day biometric attendance records
-        await this.reconcileHalfDayAttendanceDeductions(userId, year);
+        // 2. Sync Compensatory Off via 60-day (2-month) rolling validity (carries unexpired credits across year boundaries)
+        const compOffInfo = await this.calculateCompOffBalanceForUser(userId, targetYear);
+
+        // 3. Reconcile any un-deducted or reversed half-day biometric attendance records in targetYear
+        await this.reconcileHalfDayAttendanceDeductions(userId, targetYear);
 
         const dbBalances = await prisma.leaveBalance.findMany({
-          where: { userId, year },
+          where: { userId, year: targetYear },
           orderBy: { leaveType: "asc" },
         });
 
@@ -1316,7 +1408,7 @@ export const dataStore = {
         if (visibleBalances.length > 0 || activePolicies.length === 0) {
           return visibleBalances.map((bal) => {
             const isUnlimited = bal.leaveType === "On Duty Leave" || bal.leaveType === "In Duty Leave";
-            const isCompOff = bal.leaveType === "Compensatory Off" || bal.leaveType === "Comp Off";
+            const isCompOff = isCompOffPolicyOrType(bal.leaveType);
             return {
               ...bal,
               isUnlimited,
@@ -1331,24 +1423,23 @@ export const dataStore = {
       }
     }
 
-    const compOffInfo = await this.calculateCompOffBalanceForUser(userId, year);
-
     const activeMemPolicies = (globalMemory.__ERP_POLICIES__ || []).filter(
       (p) => p.isActive !== false
     );
     const activeMemNames = new Set(activeMemPolicies.map((p) => p.name));
 
     let balances = (globalMemory.__ERP_BALANCES__ || []).filter(
-      (b) => b.userId === userId && b.year === year
+      (b) => b.userId === userId && b.year === targetYear
     );
 
     activeMemPolicies.forEach((policy) => {
-      let b = balances.find((x) => x.leaveType === policy.name);
+      if (isCompOffPolicyOrType(policy.name, policy.code)) return;
+      const b = balances.find((x) => x.leaveType === policy.name);
       if (!b) {
         const newBal = {
-          id: `bal-${userId}-${policy.code}-${Date.now()}`,
+          id: `bal-${userId}-${policy.code}-${targetYear}-${Date.now()}`,
           userId,
-          year,
+          year: targetYear,
           leaveType: policy.name,
           allocatedDays: policy.defaultDaysPerYear,
           usedDays: 0,
@@ -1361,19 +1452,24 @@ export const dataStore = {
       }
     });
 
+    const compOffInfo = await this.calculateCompOffBalanceForUser(userId, targetYear);
+    balances = (globalMemory.__ERP_BALANCES__ || []).filter(
+      (b) => b.userId === userId && b.year === targetYear
+    );
+
     return balances
       .filter((b) => activeMemNames.has(b.leaveType))
       .map((bal) => {
-      const isUnlimited = bal.leaveType === "On Duty Leave" || bal.leaveType === "In Duty Leave";
-      const isCompOff = bal.leaveType === "Compensatory Off" || bal.leaveType === "Comp Off";
-      return {
-        ...bal,
-        isUnlimited,
-        isCompOff,
-        validityDays: isCompOff ? 60 : null,
-        expiredDays: isCompOff ? compOffInfo?.expiredUnusedDays || 0 : 0,
-      };
-    });
+        const isUnlimited = bal.leaveType === "On Duty Leave" || bal.leaveType === "In Duty Leave";
+        const isCompOff = isCompOffPolicyOrType(bal.leaveType);
+        return {
+          ...bal,
+          isUnlimited,
+          isCompOff,
+          validityDays: isCompOff ? 60 : null,
+          expiredDays: isCompOff ? compOffInfo?.expiredUnusedDays || 0 : 0,
+        };
+      });
   },
 
   // LEAVE REQUESTS
@@ -1620,39 +1716,41 @@ export const dataStore = {
           });
 
           // If newly approved, update leave balance used days and remaining days
+          const leaveYear = new Date(leave.startDate).getUTCFullYear() || getCurrentIstYear();
           if (status === "APPROVED" && previousStatus !== "APPROVED") {
             const isUnlimited =
               leave.leaveType === "On Duty Leave" ||
               leave.leaveType === "In Duty Leave";
-            const isCompOff =
-              leave.leaveType === "Compensatory Off" ||
-              leave.leaveType === "Comp Off";
+            const isCompOff = isCompOffPolicyOrType(leave.leaveType);
 
-            if (isUnlimited) {
-              await prisma.leaveBalance.updateMany({
-                where: {
-                  userId: leave.userId,
-                  year: 2026,
-                  leaveType: leave.leaveType,
-                },
-                data: {
-                  usedDays: { increment: leave.daysCount },
-                },
-              });
-            } else if (isCompOff) {
-              await this.calculateCompOffBalanceForUser(leave.userId, 2026);
+            if (isCompOff) {
+              await this.calculateCompOffBalanceForUser(leave.userId, leaveYear);
             } else {
-              await prisma.leaveBalance.updateMany({
-                where: {
-                  userId: leave.userId,
-                  year: 2026,
-                  leaveType: leave.leaveType,
-                },
-                data: {
-                  usedDays: { increment: leave.daysCount },
-                  remainingDays: { decrement: leave.daysCount },
-                },
-              });
+              await this.getEmployeeBalances(leave.userId, leaveYear);
+              if (isUnlimited) {
+                await prisma.leaveBalance.updateMany({
+                  where: {
+                    userId: leave.userId,
+                    year: leaveYear,
+                    leaveType: leave.leaveType,
+                  },
+                  data: {
+                    usedDays: { increment: leave.daysCount },
+                  },
+                });
+              } else {
+                await prisma.leaveBalance.updateMany({
+                  where: {
+                    userId: leave.userId,
+                    year: leaveYear,
+                    leaveType: leave.leaveType,
+                  },
+                  data: {
+                    usedDays: { increment: leave.daysCount },
+                    remainingDays: { decrement: leave.daysCount },
+                  },
+                });
+              }
             }
           }
 
@@ -1661,35 +1759,36 @@ export const dataStore = {
             const isUnlimited =
               leave.leaveType === "On Duty Leave" ||
               leave.leaveType === "In Duty Leave";
-            const isCompOff =
-              leave.leaveType === "Compensatory Off" ||
-              leave.leaveType === "Comp Off";
+            const isCompOff = isCompOffPolicyOrType(leave.leaveType);
 
-            if (isUnlimited) {
-              await prisma.leaveBalance.updateMany({
-                where: {
-                  userId: leave.userId,
-                  year: 2026,
-                  leaveType: leave.leaveType,
-                },
-                data: {
-                  usedDays: { decrement: leave.daysCount },
-                },
-              });
-            } else if (isCompOff) {
-              await this.calculateCompOffBalanceForUser(leave.userId, 2026);
+            if (isCompOff) {
+              await this.calculateCompOffBalanceForUser(leave.userId, leaveYear);
             } else {
-              await prisma.leaveBalance.updateMany({
-                where: {
-                  userId: leave.userId,
-                  year: 2026,
-                  leaveType: leave.leaveType,
-                },
-                data: {
-                  usedDays: { decrement: leave.daysCount },
-                  remainingDays: { increment: leave.daysCount },
-                },
-              });
+              await this.getEmployeeBalances(leave.userId, leaveYear);
+              if (isUnlimited) {
+                await prisma.leaveBalance.updateMany({
+                  where: {
+                    userId: leave.userId,
+                    year: leaveYear,
+                    leaveType: leave.leaveType,
+                  },
+                  data: {
+                    usedDays: { decrement: leave.daysCount },
+                  },
+                });
+              } else {
+                await prisma.leaveBalance.updateMany({
+                  where: {
+                    userId: leave.userId,
+                    year: leaveYear,
+                    leaveType: leave.leaveType,
+                  },
+                  data: {
+                    usedDays: { decrement: leave.daysCount },
+                    remainingDays: { increment: leave.daysCount },
+                  },
+                });
+              }
             }
           }
 
@@ -1735,37 +1834,49 @@ export const dataStore = {
       updatedAt: new Date().toISOString(),
     };
 
+    const leaveYear = new Date(leave.startDate).getUTCFullYear() || getCurrentIstYear();
+    const isCompOffMem = isCompOffPolicyOrType(leave.leaveType);
+
     // If newly approved, update leave balance used days
     if (status === "APPROVED" && previousStatus !== "APPROVED") {
-      const balIndex = globalMemory.__ERP_BALANCES__.findIndex(
-        (b) => b.userId === leave.userId && b.leaveType === leave.leaveType && b.year === 2026
-      );
-      if (balIndex !== -1) {
-        const bal = globalMemory.__ERP_BALANCES__[balIndex];
-        const newUsed = bal.usedDays + leave.daysCount;
-        globalMemory.__ERP_BALANCES__[balIndex] = {
-          ...bal,
-          usedDays: newUsed,
-          remainingDays: Math.max(0, bal.allocatedDays - newUsed),
-          updatedAt: new Date().toISOString(),
-        };
+      if (isCompOffMem) {
+        await this.calculateCompOffBalanceForUser(leave.userId, leaveYear);
+      } else {
+        await this.getEmployeeBalances(leave.userId, leaveYear);
+        const balIndex = globalMemory.__ERP_BALANCES__.findIndex(
+          (b) => b.userId === leave.userId && b.leaveType === leave.leaveType && b.year === leaveYear
+        );
+        if (balIndex !== -1) {
+          const bal = globalMemory.__ERP_BALANCES__[balIndex];
+          const newUsed = bal.usedDays + leave.daysCount;
+          globalMemory.__ERP_BALANCES__[balIndex] = {
+            ...bal,
+            usedDays: newUsed,
+            remainingDays: Math.max(0, bal.allocatedDays - newUsed),
+            updatedAt: new Date().toISOString(),
+          };
+        }
       }
     }
 
     // If previously approved but now rejected, restore used days
     if (previousStatus === "APPROVED" && status === "REJECTED") {
-      const balIndex = globalMemory.__ERP_BALANCES__.findIndex(
-        (b) => b.userId === leave.userId && b.leaveType === leave.leaveType && b.year === 2026
-      );
-      if (balIndex !== -1) {
-        const bal = globalMemory.__ERP_BALANCES__[balIndex];
-        const newUsed = Math.max(0, bal.usedDays - leave.daysCount);
-        globalMemory.__ERP_BALANCES__[balIndex] = {
-          ...bal,
-          usedDays: newUsed,
-          remainingDays: Math.max(0, bal.allocatedDays - newUsed),
-          updatedAt: new Date().toISOString(),
-        };
+      if (isCompOffMem) {
+        await this.calculateCompOffBalanceForUser(leave.userId, leaveYear);
+      } else {
+        const balIndex = globalMemory.__ERP_BALANCES__.findIndex(
+          (b) => b.userId === leave.userId && b.leaveType === leave.leaveType && b.year === leaveYear
+        );
+        if (balIndex !== -1) {
+          const bal = globalMemory.__ERP_BALANCES__[balIndex];
+          const newUsed = Math.max(0, bal.usedDays - leave.daysCount);
+          globalMemory.__ERP_BALANCES__[balIndex] = {
+            ...bal,
+            usedDays: newUsed,
+            remainingDays: Math.max(0, bal.allocatedDays - newUsed),
+            updatedAt: new Date().toISOString(),
+          };
+        }
       }
     }
 
@@ -1787,7 +1898,8 @@ export const dataStore = {
   // HOLIDAYS & WORK ROSTER METHODS
   async getHolidays(targetYear) {
     // Generate automatic national & gazetted public holidays for calendar years (Republic Day, Independence Day, Gandhi Jayanti, Christmas Day, etc.)
-    const yearsToGenerate = targetYear ? [parseInt(targetYear, 10)] : [2025, 2026, 2027];
+    const curYear = getCurrentIstYear();
+    const yearsToGenerate = targetYear ? [parseInt(targetYear, 10)] : [curYear - 1, curYear, curYear + 1];
     const nationalHolidays = [];
     yearsToGenerate.forEach((y) => {
       nationalHolidays.push(...getStandardNationalHolidays(y));
@@ -1826,29 +1938,56 @@ export const dataStore = {
 
   async createHoliday(data) {
     const dateStr = (data.date || "").split("T")[0];
+    const parsedReqHours =
+      data.requiredHours !== undefined && data.requiredHours !== null && data.requiredHours !== ""
+        ? parseFloat(data.requiredHours)
+        : null;
+    const validReqHours =
+      parsedReqHours !== null && Number.isFinite(parsedReqHours) && parsedReqHours > 0
+        ? parsedReqHours
+        : null;
+
     const newH = {
       id: "h-" + Date.now(),
       name: data.name,
       date: dateStr,
-      type: data.type || "COMPANY",
-      isWorkingDay: data.isWorkingDay === true,
+      type: data.type || (validReqHours !== null ? "REDUCED_HOURS" : "COMPANY"),
+      isWorkingDay: data.isWorkingDay === true || validReqHours !== null,
+      requiredHours: validReqHours,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
 
     if (await isPrismaAvailable()) {
       try {
-        const created = await prisma.holiday.create({
-          data: {
-            name: newH.name,
-            date: new Date(newH.date),
-            type: newH.type,
-            isWorkingDay: newH.isWorkingDay,
-          },
+        const utcDate = new Date(`${newH.date}T00:00:00.000Z`);
+        const dayEnd = new Date(`${newH.date}T23:59:59.999Z`);
+        const existing = await prisma.holiday.findFirst({
+          where: { date: { gte: utcDate, lte: dayEnd } },
         });
+        const saved = existing
+          ? await prisma.holiday.update({
+              where: { id: existing.id },
+              data: {
+                name: newH.name,
+                date: utcDate,
+                type: newH.type,
+                isWorkingDay: newH.isWorkingDay,
+                requiredHours: newH.requiredHours,
+              },
+            })
+          : await prisma.holiday.create({
+              data: {
+                name: newH.name,
+                date: utcDate,
+                type: newH.type,
+                isWorkingDay: newH.isWorkingDay,
+                requiredHours: newH.requiredHours,
+              },
+            });
         const createdHoliday = {
-          ...created,
-          date: created.date.toISOString().split("T")[0],
+          ...saved,
+          date: saved.date.toISOString().split("T")[0],
         };
         if (!createdHoliday.isWorkingDay) {
           ensureTomorrowHolidayNotifications(this.getHolidays.bind(this), true).catch(() => {});
@@ -1944,6 +2083,608 @@ export const dataStore = {
       ...data,
     };
     return globalMemory.__ERP_CALENDAR_SETTING__;
+  },
+
+  // BIOMETRIC TIME SLOTS & GRACE WINDOWS (Super Admin Configurable)
+  async getBiometricSlots() {
+    if (await isPrismaAvailable()) {
+      try {
+        let slots = await prisma.biometricSlot.findMany({
+          orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+          include: {
+            users: {
+              select: {
+                id: true,
+                employeeId: true,
+                name: true,
+                department: true,
+                location: true,
+                role: true,
+                status: true,
+              },
+            },
+          },
+        });
+
+        if (slots.length === 0) {
+          const cal = await this.getCalendarSetting();
+          const created = await prisma.biometricSlot.create({
+            data: {
+              name: "Standard Office Shift",
+              startTime: cal?.defaultStartTime || "09:15 AM",
+              endTime: cal?.defaultEndTime || "06:30 PM",
+              graceMinutes: 15,
+              isDefault: true,
+            },
+            include: {
+              users: {
+                select: {
+                  id: true,
+                  employeeId: true,
+                  name: true,
+                  department: true,
+                  location: true,
+                  role: true,
+                  status: true,
+                },
+              },
+            },
+          });
+          slots = [created];
+        } else if (!slots.some((s) => s.isDefault)) {
+          await prisma.biometricSlot.update({
+            where: { id: slots[0].id },
+            data: { isDefault: true },
+          });
+          slots[0].isDefault = true;
+        }
+
+        return slots;
+      } catch (err) {
+        console.warn("Prisma getBiometricSlots fallback:", err.message);
+      }
+    }
+
+    if (!globalMemory.__ERP_BIOMETRIC_SLOTS__) {
+      globalMemory.__ERP_BIOMETRIC_SLOTS__ = [
+        {
+          id: "slot-default-1",
+          name: "Standard Office Shift",
+          startTime: "09:15 AM",
+          endTime: "06:30 PM",
+          graceMinutes: 15,
+          isDefault: true,
+          users: [],
+        },
+      ];
+    }
+    return globalMemory.__ERP_BIOMETRIC_SLOTS__;
+  },
+
+  async createBiometricSlot(data) {
+    const startTime = String(data.startTime || "09:00 AM").trim();
+    const endTime = String(data.endTime || "06:00 PM").trim();
+    if (parseEntryTimeMinutes(startTime) === null || parseEntryTimeMinutes(endTime) === null) {
+      throw new Error("Please enter valid Start Time and End Time (e.g. 09:00 AM, 06:00 PM).");
+    }
+    const graceMinutes = Math.max(0, parseInt(data.graceMinutes ?? 15, 10) || 15);
+    const isDefault = Boolean(data.isDefault);
+    const userIds = Array.isArray(data.userIds) ? data.userIds.filter(Boolean) : [];
+
+    if (await isPrismaAvailable()) {
+      const existingCount = await prisma.biometricSlot.count();
+      const shouldBeDefault = isDefault || existingCount === 0;
+      if (shouldBeDefault) {
+        await prisma.biometricSlot.updateMany({ data: { isDefault: false } });
+      }
+      const created = await prisma.biometricSlot.create({
+        data: {
+          name: String(data.name || `${startTime} - ${endTime}`).trim(),
+          startTime,
+          endTime,
+          graceMinutes,
+          isDefault: shouldBeDefault,
+        },
+      });
+      if (userIds.length > 0) {
+        await prisma.user.updateMany({
+          where: { id: { in: userIds } },
+          data: { shiftSlotId: created.id },
+        });
+      }
+
+      const curYm = getIstDateTimeParts().dateString.slice(0, 7);
+      const targets = shouldBeDefault
+        ? await prisma.user.findMany({ where: { status: "ACTIVE" }, select: { id: true } })
+        : userIds.map((id) => ({ id }));
+      await Promise.allSettled(
+        targets.map((u) => this.reconcileMonthlyLatePunches(u.id, curYm, { skipNotifications: true }))
+      );
+
+      return await prisma.biometricSlot.findUnique({
+        where: { id: created.id },
+        include: { users: { select: { id: true, employeeId: true, name: true, department: true, location: true } } },
+      });
+    }
+
+    const newSlot = {
+      id: `slot-${Date.now()}`,
+      name: String(data.name || `${startTime} - ${endTime}`).trim(),
+      startTime,
+      endTime,
+      graceMinutes,
+      isDefault,
+      users: [],
+    };
+    const slots = await this.getBiometricSlots();
+    if (isDefault) slots.forEach((s) => (s.isDefault = false));
+    slots.push(newSlot);
+    return newSlot;
+  },
+
+  async updateBiometricSlot(id, data) {
+    if (await isPrismaAvailable()) {
+      const existing = await prisma.biometricSlot.findUnique({
+        where: { id },
+        include: { users: { select: { id: true } } },
+      });
+      if (!existing) throw new Error("Biometric time slot not found.");
+
+      const startTime = data.startTime ? String(data.startTime).trim() : existing.startTime;
+      const endTime = data.endTime ? String(data.endTime).trim() : existing.endTime;
+      if (parseEntryTimeMinutes(startTime) === null || parseEntryTimeMinutes(endTime) === null) {
+        throw new Error("Please enter valid Start Time and End Time (e.g. 10:00 AM, 06:00 PM).");
+      }
+
+      const graceMinutes =
+        data.graceMinutes !== undefined ? Math.max(0, parseInt(data.graceMinutes, 10) || 0) : existing.graceMinutes;
+
+      if (data.isDefault === true) {
+        await prisma.biometricSlot.updateMany({
+          where: { id: { not: id } },
+          data: { isDefault: false },
+        });
+      }
+
+      await prisma.biometricSlot.update({
+        where: { id },
+        data: {
+          name: data.name ? String(data.name).trim() : existing.name,
+          startTime,
+          endTime,
+          graceMinutes,
+          isDefault: data.isDefault !== undefined ? Boolean(data.isDefault) : existing.isDefault,
+        },
+      });
+
+      const affectedUserIds = new Set(existing.users.map((u) => u.id));
+      if (Array.isArray(data.userIds)) {
+        const nextIds = new Set(data.userIds.filter(Boolean));
+        const toUnassign = existing.users.filter((u) => !nextIds.has(u.id)).map((u) => u.id);
+        if (toUnassign.length > 0) {
+          await prisma.user.updateMany({
+            where: { id: { in: toUnassign } },
+            data: { shiftSlotId: null },
+          });
+        }
+        const toAssign = Array.from(nextIds);
+        if (toAssign.length > 0) {
+          await prisma.user.updateMany({
+            where: { id: { in: toAssign } },
+            data: { shiftSlotId: id },
+          });
+          toAssign.forEach((uid) => affectedUserIds.add(uid));
+        }
+      }
+
+      const curYm = getIstDateTimeParts().dateString.slice(0, 7);
+      const targets =
+        data.isDefault === true
+          ? (await prisma.user.findMany({ where: { status: "ACTIVE" }, select: { id: true } })).map((u) => u.id)
+          : Array.from(affectedUserIds);
+      await Promise.allSettled(
+        targets.map((uid) => this.reconcileMonthlyLatePunches(uid, curYm, { skipNotifications: true }))
+      );
+
+      return await prisma.biometricSlot.findUnique({
+        where: { id },
+        include: { users: { select: { id: true, employeeId: true, name: true, department: true, location: true } } },
+      });
+    }
+
+    const slots = await this.getBiometricSlots();
+    const idx = slots.findIndex((s) => s.id === id);
+    if (idx === -1) return null;
+    if (data.isDefault) slots.forEach((s) => (s.isDefault = false));
+    slots[idx] = { ...slots[idx], ...data };
+    return slots[idx];
+  },
+
+  async deleteBiometricSlot(id) {
+    if (await isPrismaAvailable()) {
+      const all = await prisma.biometricSlot.findMany({ orderBy: { createdAt: "asc" } });
+      if (all.length <= 1) {
+        throw new Error("At least one default biometric slot must remain active.");
+      }
+      const target = all.find((s) => s.id === id);
+      if (!target) throw new Error("Biometric slot not found.");
+
+      const assignedUsers = await prisma.user.findMany({
+        where: { shiftSlotId: id },
+        select: { id: true },
+      });
+
+      await prisma.user.updateMany({
+        where: { shiftSlotId: id },
+        data: { shiftSlotId: null },
+      });
+      await prisma.biometricSlot.delete({ where: { id } });
+
+      if (target.isDefault) {
+        const replacement = all.find((s) => s.id !== id);
+        if (replacement) {
+          await prisma.biometricSlot.update({
+            where: { id: replacement.id },
+            data: { isDefault: true },
+          });
+        }
+      }
+
+      const curYm = getIstDateTimeParts().dateString.slice(0, 7);
+      await Promise.allSettled(
+        assignedUsers.map((u) => this.reconcileMonthlyLatePunches(u.id, curYm, { skipNotifications: true }))
+      );
+      return true;
+    }
+
+    const slots = await this.getBiometricSlots();
+    if (slots.length <= 1) throw new Error("At least one default biometric slot must remain active.");
+    globalMemory.__ERP_BIOMETRIC_SLOTS__ = slots.filter((s) => s.id !== id);
+    return true;
+  },
+
+  async updateEmployeeWorkSettings({ userIds = [], weeklyOffDay, shiftSlotId }) {
+    const cleanIds = Array.isArray(userIds) ? userIds.filter(Boolean) : [];
+    if (cleanIds.length === 0) {
+      throw new Error("Please select at least one employee.");
+    }
+
+    const updateData = {};
+    if (weeklyOffDay !== undefined) {
+      updateData.weeklyOffDay =
+        weeklyOffDay && weeklyOffDay !== "INHERIT" ? String(weeklyOffDay).trim() : null;
+    }
+    if (shiftSlotId !== undefined) {
+      updateData.shiftSlotId =
+        shiftSlotId && shiftSlotId !== "DEFAULT" ? String(shiftSlotId).trim() : null;
+    }
+
+    if (await isPrismaAvailable()) {
+      await prisma.user.updateMany({
+        where: { id: { in: cleanIds } },
+        data: updateData,
+      });
+
+      const curYm = getIstDateTimeParts().dateString.slice(0, 7);
+      await Promise.allSettled(
+        cleanIds.map((uid) => this.reconcileMonthlyLatePunches(uid, curYm, { skipNotifications: true }))
+      );
+
+      return await prisma.user.findMany({
+        where: { id: { in: cleanIds } },
+        select: {
+          id: true,
+          name: true,
+          employeeId: true,
+          weeklyOffDay: true,
+          shiftSlotId: true,
+          shiftSlot: true,
+        },
+      });
+    }
+
+    cleanIds.forEach((uid) => {
+      const emp = (globalMemory.__ERP_EMPLOYEES__ || []).find((e) => e.id === uid);
+      if (emp) Object.assign(emp, updateData);
+    });
+    return cleanIds;
+  },
+
+  async reconcileMonthlyLatePunches(userId, yearMonth, { skipNotifications = false } = {}) {
+    if (!(await isPrismaAvailable()) || !userId || !yearMonth) return null;
+    const [yStr, mStr] = String(yearMonth).split("-");
+    const y = parseInt(yStr, 10);
+    const m = parseInt(mStr, 10);
+    if (!y || !m) return null;
+
+    try {
+      const start = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0));
+      const end = new Date(Date.UTC(y, m, 0, 23, 59, 59));
+
+      const [user, slots, calSetting, holidays, approvedLeaves, attRecords] = await Promise.all([
+        prisma.user.findUnique({
+          where: { id: userId },
+          include: { shiftSlot: true },
+        }),
+        this.getBiometricSlots(),
+        this.getCalendarSetting(),
+        this.getHolidays(y),
+        prisma.leaveRequest.findMany({
+          where: { userId, status: "APPROVED" },
+        }),
+        prisma.attendanceRecord.findMany({
+          where: { userId, date: { gte: start, lte: end } },
+          orderBy: { date: "asc" },
+        }),
+      ]);
+
+      if (!user || attRecords.length === 0) return null;
+
+      // Resolve active slot for employee (explicit slot -> default slot -> 09:15 AM fallback)
+      const defaultSlot = slots.find((s) => s.isDefault) || slots[0];
+      const activeSlot = user.shiftSlot || defaultSlot || {
+        name: "Standard Shift",
+        startTime: calSetting?.defaultStartTime || "09:15 AM",
+        endTime: calSetting?.defaultEndTime || "06:30 PM",
+        graceMinutes: 15,
+      };
+
+      const slotStartMins = parseEntryTimeMinutes(activeSlot.startTime);
+      const graceMins =
+        typeof activeSlot.graceMinutes === "number" ? activeSlot.graceMinutes : 15;
+      const offRule = user.weeklyOffDay || calSetting?.weeklyOffDay || "SUNDAY";
+      const holidayMap = new Map(holidays.map((h) => [h.date, h]));
+      const skipPenalties = isSuperAdminRole(user.role);
+
+      const monthLabel = new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-IN", {
+        month: "long",
+        year: "numeric",
+        timeZone: "UTC",
+      });
+
+      let runningLateCount = 0;
+
+      for (const rec of attRecords) {
+        const dateStr = rec.date.toISOString().split("T")[0];
+        const holiday = holidayMap.get(dateStr);
+        const isWorkingDayOverride = Boolean(holiday && holiday.isWorkingDay);
+        const activeHoliday = Boolean(holiday && !isWorkingDayOverride);
+        const activeOff = Boolean(isWeeklyOffForRule(dateStr, offRule) && !isWorkingDayOverride);
+
+        const morningLeaveExempt = approvedLeaves.some((l) => {
+          const s = l.startDate.toISOString().split("T")[0];
+          const e = l.endDate.toISOString().split("T")[0];
+          if (dateStr < s || dateStr > e) return false;
+          return !l.isHalfDay || l.halfDayType === "FIRST_HALF";
+        });
+
+        let checkInMins = null;
+        if (rec.firstPunchAt) {
+          checkInMins = getIstDateTimeParts(rec.firstPunchAt).minutesSinceMidnight;
+        }
+        if (checkInMins === null) {
+          checkInMins = parseEntryTimeMinutes(rec.entryTime);
+        }
+
+        const exceedsGrace =
+          !skipPenalties &&
+          !activeOff &&
+          !activeHoliday &&
+          !morningLeaveExempt &&
+          slotStartMins !== null &&
+          checkInMins !== null &&
+          checkInMins > slotStartMins + graceMins;
+
+        const isExcusedOfficeWork = rec.officeWorkStatus === "APPROVED";
+
+        if (exceedsGrace && !isExcusedOfficeWork) {
+          runningLateCount += 1;
+          const lateMinutes = Math.max(1, checkInMins - slotStartMins);
+          const isLateAbsent = runningLateCount > 0 && runningLateCount % 3 === 0;
+
+          await prisma.attendanceRecord.update({
+            where: { id: rec.id },
+            data: {
+              expectedStartTime: activeSlot.startTime,
+              graceMinutes: graceMins,
+              isLate: true,
+              lateMinutes,
+              lateCountInMonth: runningLateCount,
+              isLateAbsent,
+            },
+          });
+
+          if (!skipNotifications) {
+            const formattedDate = new Date(`${dateStr}T00:00:00+05:30`).toLocaleDateString("en-IN", {
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+              timeZone: "Asia/Kolkata",
+            });
+
+            let title = `Late Check-In Warning (${runningLateCount}/3)`;
+            let type = "LATE_WARNING";
+            let message = `You punched in at ${rec.entryTime} on ${formattedDate} (Assigned shift: ${activeSlot.startTime}, ${graceMins} min grace). This is late check-in #${runningLateCount} of 3 for ${monthLabel}. If you were on official duty, submit an Office Work request from your calendar.`;
+
+            if (isLateAbsent) {
+              title = `3rd Late Check-In Warning — Marked Absent`;
+              type = "LATE_ABSENT";
+              message = `Alert: Late check-in #${runningLateCount} recorded at ${rec.entryTime} on ${formattedDate} (Shift: ${activeSlot.startTime}). As this reaches the 3rd late punch limit in ${monthLabel}, ${formattedDate} is marked as ABSENT. Submit an Office Work request if you were on official work.`;
+            } else if (runningLateCount === 2) {
+              title = `Late Check-In Warning (2/3)`;
+              message = `Warning 2 of 3 for ${monthLabel}: You punched in late at ${rec.entryTime} on ${formattedDate} (Shift starts ${activeSlot.startTime}, ${graceMins} min grace). One more late punch this month will mark that day as ABSENT.`;
+            }
+
+            await notifyUser({
+              userId: user.id,
+              recipientEmail: user.email,
+              recipientName: user.name,
+              title,
+              message,
+              type,
+              link: "/employee/calendar",
+              dedupeKey: `LATE_${user.id}_${dateStr}`,
+            }).catch(() => {});
+          }
+        } else {
+          await prisma.attendanceRecord.update({
+            where: { id: rec.id },
+            data: {
+              expectedStartTime: activeSlot.startTime,
+              graceMinutes: graceMins,
+              isLate: false,
+              lateMinutes: 0,
+              lateCountInMonth: null,
+              isLateAbsent: false,
+            },
+          });
+        }
+      }
+
+      return { lateCount: runningLateCount, slotName: activeSlot.name };
+    } catch (err) {
+      console.warn("reconcileMonthlyLatePunches error:", err.message);
+      return null;
+    }
+  },
+
+  async getOfficeWorkRequests(filters = {}) {
+    if (await isPrismaAvailable()) {
+      try {
+        const where = { officeWorkStatus: { not: null } };
+        if (filters.userId) where.userId = filters.userId;
+        if (filters.status && filters.status !== "ALL") where.officeWorkStatus = filters.status;
+
+        const rows = await prisma.attendanceRecord.findMany({
+          where,
+          orderBy: { updatedAt: "desc" },
+          include: {
+            user: {
+              select: {
+                id: true,
+                employeeId: true,
+                name: true,
+                email: true,
+                location: true,
+                department: true,
+                designation: true,
+                avatarUrl: true,
+                role: true,
+              },
+            },
+          },
+        });
+        return rows.map((r) => ({
+          ...r,
+          date: r.date.toISOString(),
+          firstPunchAt: r.firstPunchAt ? r.firstPunchAt.toISOString() : null,
+          lastPunchAt: r.lastPunchAt ? r.lastPunchAt.toISOString() : null,
+          officeWorkRequestedAt: r.officeWorkRequestedAt ? r.officeWorkRequestedAt.toISOString() : null,
+          officeWorkActionAt: r.officeWorkActionAt ? r.officeWorkActionAt.toISOString() : null,
+          createdAt: r.createdAt.toISOString(),
+          updatedAt: r.updatedAt.toISOString(),
+        }));
+      } catch (err) {
+        console.warn("getOfficeWorkRequests error:", err.message);
+      }
+    }
+    return [];
+  },
+
+  async submitOfficeWorkRequest({ userId, date, reason }) {
+    const cleanReason = String(reason || "").trim();
+    if (!userId || !date || !cleanReason) {
+      throw new Error("Employee ID, date, and office work reason are required.");
+    }
+    const dateStr = String(date).split("T")[0];
+    const utcDate = new Date(`${dateStr}T00:00:00.000Z`);
+
+    if (!(await isPrismaAvailable())) {
+      throw new Error("Database connection required to submit Office Work request.");
+    }
+
+    const existing = await prisma.attendanceRecord.findUnique({
+      where: { userId_date: { userId, date: utcDate } },
+      include: {
+        user: {
+          select: { id: true, name: true, employeeId: true, department: true, location: true },
+        },
+      },
+    });
+    if (!existing) {
+      throw new Error("No biometric punch record found for this date.");
+    }
+
+    const updated = await prisma.attendanceRecord.update({
+      where: { id: existing.id },
+      data: {
+        officeWorkStatus: "PENDING",
+        officeWorkReason: cleanReason,
+        officeWorkRequestedAt: new Date(),
+        officeWorkActionNotes: null,
+        officeWorkActionBy: null,
+        officeWorkActionAt: null,
+      },
+      include: { user: true },
+    });
+
+    await notifyAdmins({
+      title: "New Late Punch Office Work Request",
+      message: `${updated.user?.name || "An employee"} (${updated.user?.employeeId || ""}) requested to mark late punch on ${dateStr} (${updated.entryTime}) as Office Work: "${cleanReason}".`,
+      type: "OFFICE_WORK_SUBMITTED",
+      link: "/admin/leaves?tab=officework",
+    }).catch(() => {});
+
+    return {
+      ...updated,
+      date: updated.date.toISOString(),
+    };
+  },
+
+  async reviewOfficeWorkRequest(id, { status, actionNotes, actionBy }) {
+    if (!["APPROVED", "REJECTED"].includes(status)) {
+      throw new Error("Invalid status. Must be APPROVED or REJECTED.");
+    }
+    if (!(await isPrismaAvailable())) {
+      throw new Error("Database connection required.");
+    }
+
+    const updated = await prisma.attendanceRecord.update({
+      where: { id },
+      data: {
+        officeWorkStatus: status,
+        officeWorkActionNotes: actionNotes ? String(actionNotes).trim() : null,
+        officeWorkActionBy: actionBy || "Administrator",
+        officeWorkActionAt: new Date(),
+      },
+      include: { user: true },
+    });
+
+    const dateStr = updated.date.toISOString().split("T")[0];
+    await this.reconcileMonthlyLatePunches(updated.userId, dateStr.slice(0, 7), {
+      skipNotifications: true,
+    });
+
+    await notifyUser({
+      userId: updated.userId,
+      recipientEmail: updated.user?.email,
+      recipientName: updated.user?.name,
+      title:
+        status === "APPROVED"
+          ? "Office Work Request Approved — Late Punch Excused"
+          : "Office Work Request Rejected",
+      message:
+        status === "APPROVED"
+          ? `Your Office Work request for ${dateStr} (${updated.entryTime}) was approved by ${actionBy || "Admin"}. This day is no longer counted as a late punch.`
+          : `Your Office Work request for ${dateStr} (${updated.entryTime}) was rejected by ${actionBy || "Admin"}.${actionNotes ? ` Remarks: ${actionNotes}` : ""}`,
+      type: status === "APPROVED" ? "OFFICE_WORK_APPROVED" : "OFFICE_WORK_REJECTED",
+      link: "/employee/calendar",
+    }).catch(() => {});
+
+    return {
+      ...updated,
+      date: updated.date.toISOString(),
+    };
   },
 
   // DEPARTMENT METHODS
@@ -2393,8 +3134,13 @@ export const dataStore = {
           },
         });
 
-        // Recalculate Comp-Off balance with 60-day validity window
-        await this.calculateCompOffBalanceForUser(updated.userId, 2026);
+        // Recalculate Comp-Off balance with 60-day validity window (current year + claim year if spanning boundary)
+        const curYear = getCurrentIstYear();
+        const claimYear = new Date(updated.date).getUTCFullYear() || curYear;
+        await this.calculateCompOffBalanceForUser(updated.userId, curYear);
+        if (claimYear !== curYear) {
+          await this.calculateCompOffBalanceForUser(updated.userId, claimYear);
+        }
 
         if (status === "APPROVED" || status === "REJECTED") {
           const dateFmt = new Date(updated.date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
@@ -2434,48 +3180,11 @@ export const dataStore = {
 
     const claim = globalMemory.__ERP_COMP_OFFS__[index];
 
-    // If newly APPROVED, credit +1 to in-memory balance
-    if (status === "APPROVED" && previousStatus !== "APPROVED") {
-      const balIndex = globalMemory.__ERP_BALANCES__.findIndex(
-        (b) => b.userId === claim.userId && b.year === 2026 && (b.leaveType === "Compensatory Off" || b.leaveType === "Comp Off")
-      );
-      if (balIndex !== -1) {
-        const bal = globalMemory.__ERP_BALANCES__[balIndex];
-        globalMemory.__ERP_BALANCES__[balIndex] = {
-          ...bal,
-          allocatedDays: bal.allocatedDays + 1,
-          remainingDays: bal.remainingDays + 1,
-          updatedAt: new Date().toISOString(),
-        };
-      } else {
-        globalMemory.__ERP_BALANCES__.push({
-          id: `bal-${claim.userId}-CO-${Date.now()}`,
-          userId: claim.userId,
-          year: 2026,
-          leaveType: "Compensatory Off",
-          allocatedDays: 1,
-          usedDays: 0,
-          remainingDays: 1,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        });
-      }
-    }
-
-    // If previously APPROVED and now REJECTED, decrement 1 day
-    if (previousStatus === "APPROVED" && status === "REJECTED") {
-      const balIndex = globalMemory.__ERP_BALANCES__.findIndex(
-        (b) => b.userId === claim.userId && b.year === 2026 && (b.leaveType === "Compensatory Off" || b.leaveType === "Comp Off")
-      );
-      if (balIndex !== -1) {
-        const bal = globalMemory.__ERP_BALANCES__[balIndex];
-        globalMemory.__ERP_BALANCES__[balIndex] = {
-          ...bal,
-          allocatedDays: Math.max(0, bal.allocatedDays - 1),
-          remainingDays: Math.max(0, bal.remainingDays - 1),
-          updatedAt: new Date().toISOString(),
-        };
-      }
+    const curYear = getCurrentIstYear();
+    const claimYear = new Date(claim.date).getUTCFullYear() || curYear;
+    await this.calculateCompOffBalanceForUser(claim.userId, curYear);
+    if (claimYear !== curYear) {
+      await this.calculateCompOffBalanceForUser(claim.userId, claimYear);
     }
 
     const user = globalMemory.__ERP_EMPLOYEES__.find((e) => e.id === claim.userId);
@@ -2678,6 +3387,16 @@ export const dataStore = {
     }
 
     const dbAvailable = await isPrismaAvailable();
+    const calSetting = await this.getCalendarSetting().catch(() => ({ weeklyOffDay: "SUNDAY" }));
+    const orgWeeklyOff = calSetting?.weeklyOffDay || "SUNDAY";
+    const yearsInBatch = Array.from(
+      new Set(Object.values(grouped).map((g) => g.date.getUTCFullYear()))
+    );
+    const holidaysMapByYear = new Map();
+    for (const y of yearsInBatch) {
+      const hs = await this.getHolidays(y).catch(() => []);
+      holidaysMapByYear.set(y, new Map(hs.map((h) => [h.date, h])));
+    }
 
     // Process each employee-day
     for (const key of Object.values(grouped)) {
@@ -2781,12 +3500,17 @@ export const dataStore = {
         else globalMemory.__ERP_ATTENDANCE__.push(rec);
       }
 
-      // Check if this date was a Sunday (weekly off)
-      const dayOfWeek = key.date.getUTCDay(); // 0 = Sunday
-      const isSunday = dayOfWeek === 0;
+      // Check if this date was an employee Weekly Off (or non-working holiday)
+      const empOffRule = key.user.weeklyOffDay || orgWeeklyOff;
+      const yearHolidaysMap = holidaysMapByYear.get(key.date.getUTCFullYear());
+      const dayHoliday = yearHolidaysMap ? yearHolidaysMap.get(key.dateStr) : null;
+      const isWorkingDayOverride = Boolean(dayHoliday && dayHoliday.isWorkingDay);
+      const isEmployeeOffDay =
+        !isWorkingDayOverride &&
+        (isWeeklyOffForRule(key.dateStr, empOffRule) || Boolean(dayHoliday && !dayHoliday.isWorkingDay));
 
-      // If Sunday or off-day worked >= 4 hrs, auto-create or update CompOffRequest
-      if (isSunday && hoursWorked >= 4.0 && dbAvailable) {
+      // If employee off-day or holiday worked >= 4 hrs, auto-create or update CompOffRequest
+      if (isEmployeeOffDay && hoursWorked >= 4.0 && dbAvailable) {
         try {
           const existingClaim = await prisma.compOffRequest.findFirst({
             where: {
@@ -2803,7 +3527,7 @@ export const dataStore = {
                 entryTime,
                 exitTime: exitTime || formatIstTime(lastPunch),
                 hoursWorked,
-                reason: `eSSL Biometric Attendance: Auto-detected weekend duty (${hoursWorked} hrs).`,
+                reason: `eSSL Biometric Attendance: Auto-detected weekend/holiday duty (${hoursWorked} hrs).`,
                 status: "PENDING",
               },
             });
@@ -2833,14 +3557,22 @@ export const dataStore = {
         hoursWorked,
         totalPunches,
         status: attStatus,
-        isSundayDuty: isSunday,
+        isSundayDuty: isEmployeeOffDay,
       });
     }
 
-    // Reconcile half-day leave deductions for synchronized users
+    // Reconcile monthly late punches (15m grace, 1/2/3 alerts & 3rd late Absent) + half-day leave deductions
     if (dbAvailable && results.length > 0) {
+      const seenUserMonths = new Set();
       const seenUserYears = new Set();
       for (const key of Object.values(grouped)) {
+        const ym = key.dateStr.slice(0, 7);
+        const umKey = `${key.user.id}::${ym}`;
+        if (!seenUserMonths.has(umKey)) {
+          seenUserMonths.add(umKey);
+          await this.reconcileMonthlyLatePunches(key.user.id, ym);
+        }
+
         const y = key.date.getUTCFullYear();
         const k = `${key.user.id}_${y}`;
         if (!seenUserYears.has(k)) {

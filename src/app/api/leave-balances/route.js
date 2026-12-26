@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
-import { dataStore } from "@/lib/dataStore";
+import { dataStore, getCurrentIstYear } from "@/lib/dataStore";
 
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
     const userId = searchParams.get("userId");
-    const year = parseInt(searchParams.get("year") || "2026", 10);
+    const yearParam = searchParams.get("year");
+    const year = yearParam ? parseInt(yearParam, 10) || getCurrentIstYear() : getCurrentIstYear();
 
     if (!userId) {
       return NextResponse.json({ success: false, error: "userId is required" }, { status: 400 });

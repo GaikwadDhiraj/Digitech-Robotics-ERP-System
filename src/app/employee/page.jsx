@@ -33,9 +33,10 @@ export default function EmployeeDashboard() {
     async function loadData() {
       if (!currentUser?.id) return;
       try {
+        const curYear = new Date().getFullYear();
         const [leavesRes, balancesRes] = await Promise.all([
           fetch(`/api/leaves?userId=${currentUser.id}`),
-          fetch(`/api/leave-balances?userId=${currentUser.id}&year=2026`),
+          fetch(`/api/leave-balances?userId=${currentUser.id}&year=${curYear}`),
         ]);
         const [leavesData, balancesData] = await Promise.all([
           leavesRes.json(),
